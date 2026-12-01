@@ -6,6 +6,8 @@ async function refresh() {
   state.device = s.device;
   state.localIp = s.local_ip;
   state.session = s.session;
+  // 后端已常驻维护 discovered 权威状态：事件订阅前的 emit 会丢失，refresh 必须兜底拉取
+  state.discovered = s.discovered || [];
   clipItems = s.history || [];
   renderSession();
   renderClipboard();

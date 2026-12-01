@@ -130,7 +130,6 @@ object Discovery {
         }
 
         val buf = ByteArray(1024)
-        var emitted: List<GroupAd> = emptyList()
         try {
             while (currentCoroutineContext().isActive) {
                 // —— 发 REQ ——
@@ -163,12 +162,10 @@ object Discovery {
                     }
                 }
 
-                // —— 本轮结算：整轮直出 ——
-                val list = got.values.sortedBy { it.name }
-                if (list != emitted) {
-                    emitted = list
-                    emit(list)
-                }
+                // —— 本轮结算：整轮直出，每轮无条件推送 ——
+                // 不能只在列表变化时 emit：订阅者可能在变化后才开始收集（扫描重启），
+                // 之后每轮都因「列表未变」而跳过 → UI 永久停在空列表。
+                emit(got.values.sortedBy { it.name })
 
                 // —— 静默 1s ——
                 delay(QUIET_GAP_MS)

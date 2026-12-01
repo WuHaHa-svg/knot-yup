@@ -70,7 +70,6 @@ fn broadcast_targets() -> Vec<Ipv4Addr> {
 pub async fn scan(event_tx: tokio::sync::broadcast::Sender<Vec<GroupAd>>) -> std::io::Result<()> {
     let sock = UdpSocket::bind(("0.0.0.0", 0)).await?;
     sock.set_broadcast(true)?;
-    let mut last: Vec<GroupAd> = Vec::new();
     let mut buf = [0u8; 1024];
     loop {
         // —— 发 REQ（1 个广播包 × 各目标）——
@@ -108,16 +107,16 @@ pub async fn scan(event_tx: tokio::sync::broadcast::Sender<Vec<GroupAd>>) -> std
             }
         }
 
-        // —— 本轮结算：整轮直出 ——
+        // —— 本轮结算：整轮直出，每轮无条件推送 ——
+        // 不能只在列表变化时推送：UI 侧可能在变化发生后才订阅/重连（前端重载、事件丢失），
+        // 若之后每轮都因「列表未变」而跳过推送，UI 会永久停在空列表。
+        // 每轮推完整列表，订阅者随时拿到当前真实状态（3s 一次，开销可忽略）。
         let received = got.len();
         let mut list: Vec<GroupAd> = got.into_values().collect();
         list.sort_by(|a, b| a.name.cmp(&b.name)); // 稳定顺序，避免列表随机抖动
-        if list != last {
-            event_tx.send(list.clone()).ok();
-            last = list;
-        }
-        let table = last.iter().map(|ad| format!("{}@{}", ad.name, ad.addr)).collect::<Vec<_>>().join(", ");
+        let table = list.iter().map(|ad| format!("{}@{}", ad.name, ad.addr)).collect::<Vec<_>>().join(", ");
         tracing::debug!(target: "discovery/scan", "本轮结算: 收到 {received} 个回应, 当前表 [{table}]");
+        event_tx.send(list).ok();
 
         // —— 静默 1s ——
         tokio::time::sleep(QUIET_GAP).await;

@@ -2,15 +2,20 @@
 
 // ── 局域网发现 ────────────────────────────
 
+// 已渲染项的 DOM 缓存：key = 群 id（群主设备 id）。扫描每 3s 推一次全量列表，
+// 已存在的群只原地更新内容、不重建 DOM —— 避免挂载动画(animation:memberIn)反复重播。
+const discoveredNodes = new Map();
+
 function renderDiscovered() {
   const box = $('discoveredList');
-  box.innerHTML = '';
   const groups = state.discovered.filter((g) => {
     // 过滤本机 IP 的群（同机多实例测试时不显示自己）
     if (state.localIp && g.addr.startsWith(state.localIp + ':')) return false;
     return !state.session || g.addr !== state.session.addr;
   });
+
   if (groups.length === 0) {
+    discoveredNodes.clear();
     box.innerHTML = `
       <div class="discovered-empty">
         <svg class="icon"><use href="#i-devices"/></svg>
@@ -18,8 +23,30 @@ function renderDiscovered() {
       </div>`;
     return;
   }
+
+  const wanted = new Set(groups.map((g) => g.id));
+  // 移除已消失的群节点
+  for (const [id, node] of discoveredNodes) {
+    if (!wanted.has(id)) {
+      node.remove();
+      discoveredNodes.delete(id);
+    }
+  }
+  // 空态占位存在时清掉（首次从空 → 有）
+  const empty = box.querySelector('.discovered-empty');
+  if (empty) empty.remove();
+
   groups.forEach((g, i) => {
-    const el = document.createElement('button');
+    let el = discoveredNodes.get(g.id);
+    if (el) {
+      // 已存在：只更新内容 + 重绑点击（用最新 g），不动 DOM 结构 → 不重播挂载动画
+      el.querySelector('.discovered-name').textContent = g.name;
+      el.querySelector('.discovered-addr').textContent = g.addr;
+      el.onclick = () => openPinDialog(g);
+      return;
+    }
+    // 新群：创建节点，挂载动画只播这一次
+    el = document.createElement('button');
     el.className = 'discovered-item';
     el.style.setProperty('--i', i);
     el.innerHTML = `
@@ -31,6 +58,7 @@ function renderDiscovered() {
     `;
     el.onclick = () => openPinDialog(g);
     box.appendChild(el);
+    discoveredNodes.set(g.id, el);
   });
 }
 
