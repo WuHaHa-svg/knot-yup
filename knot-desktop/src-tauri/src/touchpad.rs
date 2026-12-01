@@ -14,11 +14,14 @@ pub const TOUCHPAD_PORT: u16 = 45700;
 /// 触控板服务句柄（进程级常驻，随 App 生命周期）。
 pub struct TouchpadServer {
     shutdown: tokio::sync::watch::Sender<bool>,
+    handle: tokio::task::JoinHandle<()>,
 }
 
 impl Drop for TouchpadServer {
     fn drop(&mut self) {
         let _ = self.shutdown.send(true);
+        // abort 监听任务，确保 socket 立即释放（否则固定端口 45700 重新 bind 会 EADDRINUSE）
+        self.handle.abort();
     }
 }
 
@@ -27,7 +30,7 @@ impl TouchpadServer {
     pub async fn start(token: String) -> std::io::Result<Self> {
         let socket = UdpSocket::bind(("0.0.0.0", TOUCHPAD_PORT)).await?;
         let (shutdown_tx, mut shutdown_rx) = tokio::sync::watch::channel(false);
-        tokio::spawn(async move {
+        let handle = tokio::spawn(async move {
             let mut buf = vec![0u8; 65535];
             let mut active: Option<std::net::SocketAddr> = None; // 当前控制端源地址
             let mut handshaken = false;
@@ -71,6 +74,9 @@ impl TouchpadServer {
                             last_seq = 0;
                             let device_id = msg.get("device_id").and_then(|v| v.as_str()).unwrap_or("");
                             crate::dlog("touchpad", format!("握手成功 [{peer}] device={device_id}"));
+                            // 回执：让手机端确认握手成功（UDP 无连接，否则手机端假连接成功）
+                            let ack = br#"{"type":"hello_ok"}"#;
+                            let _ = socket.send_to(ack, peer).await;
                             continue;
                         }
 
@@ -97,7 +103,7 @@ impl TouchpadServer {
                 }
             }
         });
-        Ok(Self { shutdown: shutdown_tx })
+        Ok(Self { shutdown: shutdown_tx, handle })
     }
 }
 

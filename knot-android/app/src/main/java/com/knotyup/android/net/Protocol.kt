@@ -43,6 +43,7 @@ data class DeviceInfo(
         put("id", id); put("name", name); put("platform", platform)
         addr?.let { put("addr", it) }
         fileAddr?.let { put("file_addr", it) }
+        touchpadAddr?.let { put("touchpad_addr", it) }
         role?.let { put("role", it) }
         put("file_list", org.json.JSONArray(fileList.map { it.toJson() }))
     }

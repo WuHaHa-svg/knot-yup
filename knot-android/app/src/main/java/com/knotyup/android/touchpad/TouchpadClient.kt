@@ -6,6 +6,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import org.json.JSONObject
@@ -31,30 +32,56 @@ class TouchpadClient {
     private var seq = 0L
     @Volatile private var connected = false
 
-    /** 连接桌面：addr 形如 "192.168.1.5:45700"，token 为群 PIN。UDP 无握手等待，本地绑定成功即返回 true。 */
-    fun connect(addr: String, token: String, screenW: Int, screenH: Int, deviceId: String): Boolean {
+    /**
+     * 连接桌面：addr 形如 "192.168.1.5:45700"，token 为群 PIN。
+     * UDP 无连接：发 hello 后等待桌面端回 hello_ok 确认，收到才返回 true（避免假连接成功）。
+     * hello 重发 3 次（200ms 间隔）对抗 UDP 丢包；1.5s 内无回执视为失败。
+     */
+    suspend fun connect(addr: String, token: String, screenW: Int, screenH: Int, deviceId: String): Boolean {
         disconnect()
         val parts = addr.split(":")
         if (parts.size != 2) return false
         val port = parts[1].toIntOrNull() ?: return false
         return try {
             val ds = DatagramSocket() // 随机本地端口
+            ds.soTimeout = 300 // receive 超时，配合轮询
             socket = ds
             serverAddress = InetAddress.getByName(parts[0])
             serverPort = port
             connected = true
-            // hello 首包带 token（无应答，直接发）
             val hello = JSONObject().apply {
                 put("type", "hello")
                 put("token", token)
                 put("device_id", deviceId)
                 put("screen_w", screenW)
                 put("screen_h", screenH)
+            }.toString()
+            val ackBuf = ByteArray(256)
+            // 等 hello_ok：重发 hello 3 次，每次后短时间收包
+            val ok = withTimeoutOrNull(1_500L) {
+                repeat(3) { attempt ->
+                    sendRaw(hello)
+                    val deadline = System.currentTimeMillis() + 450
+                    while (System.currentTimeMillis() < deadline) {
+                        try {
+                            val packet = DatagramPacket(ackBuf, ackBuf.size)
+                            ds.receive(packet)
+                            val text = String(packet.data, 0, packet.length, Charsets.UTF_8)
+                            if (JSONObject(text).optString("type") == "hello_ok") return@withTimeoutOrNull true
+                        } catch (_: java.net.SocketTimeoutException) { /* 继续等 */ }
+                    }
+                    Log.d(TAG, "hello 第 ${attempt + 1} 次无回执，重发")
+                }
+                false
+            } ?: false
+            if (!ok) {
+                Log.w(TAG, "握手失败：未收到 hello_ok $addr")
+                disconnect()
+                return false
             }
-            sendRaw(hello.toString())
             startSender()
             startHeartbeat()
-            Log.d(TAG, "UDP 已就绪 $addr")
+            Log.d(TAG, "UDP 握手成功 $addr")
             true
         } catch (e: Exception) {
             Log.w(TAG, "连接失败: ${e.message}")

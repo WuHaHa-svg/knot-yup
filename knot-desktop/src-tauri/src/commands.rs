@@ -13,13 +13,18 @@ use tauri::{AppHandle, Emitter, State};
 /// 入新群时 PIN 变化 → 重建服务更新握手令牌（固定端口，旧服务先 drop）。
 async fn ensure_touchpad_server(state: &SharedState, device: &mut knot_core::protocol::DeviceInfo, pin: &str) {
     *state.touchpad.lock().await = None; // drop 旧监听（固定端口需释放）
+    // abort 后等监听任务真正退出、socket 释放，避免固定端口 bind 竞争
+    tokio::time::sleep(std::time::Duration::from_millis(120)).await;
     match crate::touchpad::TouchpadServer::start(pin.to_string()).await {
         Ok(s) => {
             device.touchpad_addr = Some(format!("{}:{}", local_ip(), crate::touchpad::TOUCHPAD_PORT));
             *state.touchpad.lock().await = Some(s);
             dlog("touchpad", format!("触控板服务已启动 port={} token={}", crate::touchpad::TOUCHPAD_PORT, pin));
         }
-        Err(e) => dlog("touchpad", format!("触控板服务启动失败: {e}")),
+        Err(e) => {
+            device.touchpad_addr = None; // 启动失败则不上报地址，避免假装可连
+            dlog("touchpad", format!("触控板服务启动失败: {e}"));
+        },
     }
 }
 
