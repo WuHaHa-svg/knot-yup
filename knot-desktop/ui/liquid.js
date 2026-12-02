@@ -28,27 +28,8 @@
   const phases = new Float32Array(N * P);
   const TWO_PI = Math.PI * 2;
 
-  function resize() {
-    const dpr = window.devicePixelRatio || 1;
-    canvas.width = Math.round(canvas.clientWidth * dpr);
-    canvas.height = Math.round(canvas.clientHeight * dpr);
-  }
-  window.addEventListener('resize', resize);
-  resize();
-
-  let last = performance.now(), frame = 0;
-  function draw(now) {
-    requestAnimationFrame(draw);
-    frame++;
-    if (frame % 2 !== 0) return; // 30fps 节流
-    const dt = Math.min((now - last) / 1000, .1); // 防切后台回来时大步长跳变
-    last = now;
-    for (let i = 0; i < N; i++) {
-      for (let c = 0; c < P; c++) {
-        const k = i * P + c;
-        phases[k] = (phases[k] + dt * base[i] * mult[c]) % TWO_PI;
-      }
-    }
+  // 绘制一帧（纯绘制，不推进相位）：resize 后立即重绘、正常帧循环共用
+  function paint() {
     const w = canvas.width, h = canvas.height, minDim = Math.min(w, h);
     ctx.clearRect(0, 0, w, h);
     ctx.fillStyle = '#ffffff';
@@ -66,6 +47,47 @@
       ctx.arc(cx, cy, r, 0, TWO_PI);
       ctx.fill();
     }
+  }
+
+  // resize 防抖：拖动窗口期间持续暂停绘制（画布保持上一帧，由 CSS 拉伸，无闪烁），
+  // 停止 500ms 后才更新位图尺寸 + 立即重绘 + 恢复动画。一直 resize 就一直暂停。
+  let resizePaused = false, resizeTimer = null;
+  function syncSize() {
+    const dpr = window.devicePixelRatio || 1;
+    const w = Math.round(canvas.clientWidth * dpr);
+    const h = Math.round(canvas.clientHeight * dpr);
+    if (canvas.width === w && canvas.height === h) return; // 尺寸没变不赋值，避免无谓清空
+    canvas.width = w;
+    canvas.height = h;
+  }
+  function onResize() {
+    resizePaused = true;
+    clearTimeout(resizeTimer);
+    resizeTimer = setTimeout(() => {
+      syncSize();   // 位图尺寸更新（画布被清空）
+      paint();      // 同步重绘一帧，不留空白
+      resizePaused = false;
+    }, 500);
+  }
+  window.addEventListener('resize', onResize);
+  syncSize();
+  paint();
+
+  let last = performance.now(), frame = 0;
+  function draw(now) {
+    requestAnimationFrame(draw);
+    if (resizePaused) return; // resize 期间暂停：不推进相位、不绘制
+    frame++;
+    if (frame % 2 !== 0) return; // 30fps 节流
+    const dt = Math.min((now - last) / 1000, .1); // 防切后台回来时大步长跳变
+    last = now;
+    for (let i = 0; i < N; i++) {
+      for (let c = 0; c < P; c++) {
+        const k = i * P + c;
+        phases[k] = (phases[k] + dt * base[i] * mult[c]) % TWO_PI;
+      }
+    }
+    paint();
   }
   requestAnimationFrame(draw);
 })();
