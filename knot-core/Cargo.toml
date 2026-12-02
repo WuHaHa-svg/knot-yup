@@ -1,6 +1,6 @@
 [package]
 name = "knot-core"
-version = "0.8.9"
+version = "1.0.2"
 edition = "2021"
 description = "KnotYup protocol core: discovery, groups, clipboard sync"
 
