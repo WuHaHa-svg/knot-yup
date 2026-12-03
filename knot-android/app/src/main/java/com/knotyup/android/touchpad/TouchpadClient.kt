@@ -146,6 +146,11 @@ class TouchpadClient {
     /** 数字键盘：向桌面注入单个字符（0-9 / .）。 */
     fun key(ch: String) = enqueue("key") { put("key", ch) }
 
+    /** 数字宏：注入组合键序列（如 ["ALT","TAB"]）。 */
+    fun macro(keys: List<String>) = enqueue("macro") {
+        put("keys", org.json.JSONArray().apply { keys.forEach { put(it) } })
+    }
+
     fun disconnect() {
         connected = false
         sendJob?.cancel(); sendJob = null

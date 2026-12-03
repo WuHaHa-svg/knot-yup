@@ -86,7 +86,7 @@ impl TouchpadServer {
 
                         // seq 过滤：move/scroll 丢弃乱序旧帧；离散事件不过滤
                         let seq = msg.get("seq").and_then(|v| v.as_u64()).unwrap_or(0);
-                        let reliable = matches!(kind, "down" | "up" | "click" | "double_click" | "shortcut" | "key" | "ping");
+                        let reliable = matches!(kind, "down" | "up" | "click" | "double_click" | "shortcut" | "key" | "macro" | "ping");
                         if !reliable {
                             if seq < last_seq { continue; }
                             last_seq = seq;
@@ -118,6 +118,14 @@ fn dispatch(msg: &Value, kind: &str) {
         "double_click" => injector::double_click(),
         "shortcut" => injector::mission_control(),
         "key" => injector::key_char(msg.get("key").and_then(|v| v.as_str()).unwrap_or("")),
+        "macro" => {
+            let keys: Vec<String> = msg.get("keys")
+                .and_then(|v| v.as_array())
+                .map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect())
+                .unwrap_or_default();
+            crate::dlog("touchpad/macro", format!("收到宏帧 keys={keys:?}"));
+            injector::key_combo(&keys);
+        },
         "ping" => {}, // UDP 无应答
         _ => {}
     }

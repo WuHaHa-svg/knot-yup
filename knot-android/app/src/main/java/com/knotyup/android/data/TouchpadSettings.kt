@@ -97,6 +97,35 @@ object TouchpadSettings {
         get() = prefs?.getBoolean(KEY_KB_MACRO_ENABLED, false) ?: false
         set(v) = run { prefs?.edit()?.putBoolean(KEY_KB_MACRO_ENABLED, v)?.commit(); Unit }
 
+    /** 数字键宏：digit 0~9 对应数字键 0~9，值为按键序列（逗号分隔，如 "ALT,TAB"），空串=未设置。 */
+    fun getMacro(digit: Int): String {
+        if (digit !in 0..9) return ""
+        return prefs?.getString("kb_macro_$digit", "") ?: ""
+    }
+
+    fun setMacro(digit: Int, keys: String) {
+        if (digit !in 0..9) return
+        prefs?.edit()?.putString("kb_macro_$digit", keys)?.commit()
+    }
+
+    fun clearMacro(digit: Int) = setMacro(digit, "")
+
+    /**
+     * 把按键序列串转成显示文本："ALT,TAB" -> "Alt+Tab"；"ALT^,TAB" -> "Alt+Tab"（^=长按锁存，不显示）。
+     * 空串返回空。
+     */
+    fun macroDisplay(keys: String): String =
+        if (keys.isBlank()) "" else keys.split(",")
+            .filter { it.isNotBlank() }
+            .joinToString("+") { normalizeKeyName(it.trimEnd('^')) }
+
+    /** 把录入页按键名归一到桌面端可识别的 token（大写）。左右修饰键保留区分。 */
+    private fun normalizeKeyName(k: String): String = when (k.uppercase()) {
+        "CONTROL" -> "CTRL"
+        "META", "COMMAND" -> "CMD"
+        else -> k.uppercase()
+    }
+
     /** 键盘呼吸灯（默认开）：颜色明暗周期性呼吸；关闭则常亮。 */
     var kbBreathing: Boolean
         get() = prefs?.getBoolean(KEY_KB_BREATHING, true) ?: true

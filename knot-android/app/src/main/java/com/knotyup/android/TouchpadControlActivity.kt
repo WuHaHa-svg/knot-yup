@@ -451,7 +451,6 @@ private fun NumericKeypad(
 ) {
     val kbColor = remember { TouchpadSettings.kbColor }
     val particlesOn = remember { TouchpadSettings.kbClickParticles }
-    val macroOn = remember { TouchpadSettings.kbMacroEnabled }
     val breathing = remember { TouchpadSettings.kbBreathing }
     val palette = particlePalette(kbColor)
     val rainbow = kbColor == "random"
@@ -561,6 +560,15 @@ private fun NumericKeypad(
                                                             delay(KB_REPEAT_INTERVAL_MS)
                                                         }
                                                     }
+                                                } else if (TouchpadSettings.kbMacroEnabled && key in "0".."9") {
+                                                    // 数字宏：到阈值立即触发（不等抬手）+ 厚重双击震动
+                                                    val macroKeys = TouchpadSettings.getMacro(key[0] - '0')
+                                                    if (macroKeys.isNotBlank()) {
+                                                        client.macro(macroKeys.split(",").filter { it.isNotBlank() })
+                                                        Haptics.doubleTick()
+                                                    } else {
+                                                        Haptics.tick()
+                                                    }
                                                 }
                                             }
                                         }
@@ -577,9 +585,7 @@ private fun NumericKeypad(
                                         }
                                         holdJob.cancel()
                                         repeatJob?.cancel()
-                                        if (longFired && macroOn && key != "⌫") {
-                                            Haptics.tick() // 数字宏动作框架：具体功能待接入
-                                        } else if (!moved && !longFired) {
+                                        if (!moved && !longFired) {
                                             client.key(if (key == "⌫") "backspace" else key)
                                             Haptics.tick()
                                             keyPressed = true
@@ -621,11 +627,25 @@ private fun NumericKeypad(
                                 ),
                                 label = "keyText",
                             )
-                            Text(
-                                key, color = color, fontSize = 28.sp,
-                                fontWeight = FontWeight.Medium,
+                            // 数字键下方小字显示已绑定的宏定义（如 Alt+Tab）
+                            val macroLabel = if (key in "0".."9")
+                                TouchpadSettings.macroDisplay(TouchpadSettings.getMacro(key[0] - '0'))
+                            else ""
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
                                 modifier = Modifier.scale(textScale),
-                            )
+                            ) {
+                                Text(
+                                    key, color = color, fontSize = 28.sp,
+                                    fontWeight = FontWeight.Medium,
+                                )
+                                if (macroLabel.isNotBlank()) {
+                                    Text(
+                                        macroLabel, color = color.copy(alpha = 0.7f),
+                                        fontSize = 9.sp, maxLines = 1,
+                                    )
+                                }
+                            }
                             if (particlesOn) {
                                 Canvas(Modifier.matchParentSize()) {
                                     @Suppress("UNUSED_EXPRESSION") sparkTick // 读快照：每帧触发重绘

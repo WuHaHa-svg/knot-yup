@@ -26,4 +26,12 @@ object Haptics {
     fun tick() {
         vibrator?.vibrate(VibrationEffect.createPredefined(VibrationEffect.EFFECT_TICK))
     }
+
+    /** 宏触发：连续两次厚重震动（EFFECT_HEAVY_CLICK 厚重，系统预定义效果跨机型一致）。 */
+    fun doubleTick() {
+        val v = vibrator ?: return
+        val thud = VibrationEffect.createPredefined(VibrationEffect.EFFECT_HEAVY_CLICK)
+        v.vibrate(thud)
+        android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({ v.vibrate(thud) }, 70L)
+    }
 }

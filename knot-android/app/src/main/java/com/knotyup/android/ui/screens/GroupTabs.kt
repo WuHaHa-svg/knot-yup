@@ -1,5 +1,7 @@
 package com.knotyup.android.ui.screens
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
@@ -8,6 +10,7 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -297,6 +300,11 @@ internal fun TouchpadTab(t: (String) -> String, members: List<DeviceInfo>) {
     var kbMacroEnabled by remember { mutableStateOf(TouchpadSettings.kbMacroEnabled) }
     var kbBreathing by remember { mutableStateOf(TouchpadSettings.kbBreathing) }
     var kbDialog by remember { mutableStateOf<String?>(null) }
+    // 宏录入页返回后刷新 0-9 设置项显示（Tab 永不卸载，需显式触发重读）
+    var macroVersion by remember { mutableIntStateOf(0) }
+    val macroLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { macroVersion++ }
     // 粒子设置弹窗：当前打开的类型 + 预览重播计数
     var particleDialog by remember { mutableStateOf<String?>(null) }
     var previewReplayKey by remember { mutableIntStateOf(0) }
@@ -449,9 +457,36 @@ internal fun TouchpadTab(t: (String) -> String, members: List<DeviceInfo>) {
                 SettingSwitch(t("kb_click_particles"), t("kb_click_particles_tip"), kbClickParticles, t, onToggle = {
                     kbClickParticles = it; TouchpadSettings.kbClickParticles = it
                 })
+            }
+
+            // ── 第五组：宏定义（独立于快捷小键盘）──
+            Spacer(Modifier.height(14.dp))
+            Text(t("tp_group_macro"), fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+            Spacer(Modifier.height(6.dp))
+            Column(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+                    .background(MaterialTheme.colorScheme.surface),
+            ) {
                 SettingSwitch(t("kb_macro"), t("kb_macro_tip"), kbMacroEnabled, t, onToggle = {
                     kbMacroEnabled = it; TouchpadSettings.kbMacroEnabled = it
                 })
+                if (kbMacroEnabled) {
+                    // 打开开关后直接列出 0-9 的数字宏设置项，点某项进入录入页
+                    for (digit in 0..9) {
+                        macroVersion // 读取以订阅刷新
+                        val display = TouchpadSettings.macroDisplay(TouchpadSettings.getMacro(digit))
+                        SettingClick(
+                            t("macro_key_title").replace("{key}", digit.toString()),
+                            t("kb_macro_config_tip"),
+                            if (display.isBlank()) t("macro_empty") else display,
+                        ) {
+                            macroLauncher.launch(
+                                android.content.Intent(ctx, com.knotyup.android.MacroRecordActivity::class.java)
+                                    .putExtra(com.knotyup.android.MacroRecordActivity.EXTRA_DIGIT, digit)
+                            )
+                        }
+                    }
+                }
             }
         }
     }
@@ -549,6 +584,7 @@ internal fun TouchpadTab(t: (String) -> String, members: List<DeviceInfo>) {
             onClose = { kbDialog = null },
         )
     }
+
 }
 
 /** 设置列表一行：标题 + 右侧开关。 */

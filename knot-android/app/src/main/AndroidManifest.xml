@@ -56,6 +56,14 @@
             android:configChanges="orientation|screenSize|keyboardHidden|screenLayout"
             android:theme="@style/Theme.KnotYup" />
 
+        <!-- 数字键宏录入页：全屏横屏，点选组合键保存到对应数字键 -->
+        <activity
+            android:name=".MacroRecordActivity"
+            android:exported="false"
+            android:screenOrientation="sensorLandscape"
+            android:configChanges="orientation|screenSize|keyboardHidden|screenLayout"
+            android:theme="@style/Theme.KnotYup" />
+
         <!-- 触摸板首次使用引导：全屏横屏，动画演示手势后进入控制页 -->
         <activity
             android:name=".TouchpadGuideActivity"

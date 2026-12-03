@@ -17,6 +17,7 @@ mod macos {
         fn CGEventCreateScrollWheelEvent(source: *const c_void, units: u32, wheel_count: u32, w1: i32, w2: i32, w3: i32) -> *mut c_void;
         fn CGEventCreateKeyboardEvent(source: *const c_void, virtual_key: u16, key_down: bool) -> *mut c_void;
         fn CGEventSetIntegerValueField(event: *mut c_void, field: u32, value: i64);
+        fn CGEventSetFlags(event: *mut c_void, flags: u64);
         fn CGEventPost(tap: u32, event: *mut c_void);
         fn CGEventGetLocation(event: *const c_void) -> CGPoint;
         fn CFRelease(cf: *const c_void);
@@ -32,6 +33,11 @@ mod macos {
     const EVENT_RIGHT_UP: u32 = 4;
     const EVENT_OTHER_DOWN: u32 = 25;
     const EVENT_OTHER_UP: u32 = 26;
+    // NSEventModifierFlag：修饰键状态位（嵌入事件，而非单独 post 修饰键）
+    const FLAG_SHIFT: u64 = 1 << 17;
+    const FLAG_CTRL: u64 = 1 << 18;
+    const FLAG_ALT: u64 = 1 << 19;   // Option
+    const FLAG_CMD: u64 = 1 << 20;
     const HID_TAP: u32 = 0;          // kCGHIDEventTap
     const SCROLL_UNIT_PIXEL: u32 = 0;
     const BTN_LEFT: u32 = 0;
@@ -118,6 +124,116 @@ mod macos {
 
     pub fn scroll(dx: i32, dy: i32) {
         unsafe { post(CGEventCreateScrollWheelEvent(std::ptr::null(), SCROLL_UNIT_PIXEL, 2, -dy, dx, 0)); }
+    }
+
+    /// macOS 虚拟键码映射（token 来自 Android 录入页，已归一为大写）。
+    /// 数字/字母用主键盘键位；L/R 修饰键统一映射到左侧键位。
+    /// 去掉修饰键的 L/R 前缀（只对这些键去，避免误伤字母 L/R、方向键 LEFT/RIGHT）
+    fn strip_mod_prefix(token: &str) -> &str {
+        for base in ["CTRL", "SHIFT", "ALT", "CMD", "WIN"] {
+            if let Some(rest) = token.strip_prefix('L') { if rest == base { return rest; } }
+            if let Some(rest) = token.strip_prefix('R') { if rest == base { return rest; } }
+        }
+        token
+    }
+
+    fn mac_keycode(token: &str) -> Option<u16> {
+        let t = strip_mod_prefix(token);
+        Some(match t {
+            "CTRL" => 59, "SHIFT" => 56, "ALT" => 58, "CMD" => 55, "WIN" => 55,
+            "A" => 0, "S" => 1, "D" => 2, "F" => 3, "H" => 4, "G" => 5, "Z" => 6,
+            "X" => 7, "C" => 8, "V" => 9, "B" => 11, "Q" => 12, "W" => 13, "E" => 14,
+            "R" => 15, "Y" => 16, "T" => 17, "U" => 32, "I" => 34, "O" => 31, "P" => 35,
+            "J" => 38, "K" => 40, "L" => 37, "M" => 46, "N" => 45,
+            "0" => 29, "1" => 18, "2" => 19, "3" => 20, "4" => 21,
+            "5" => 23, "6" => 22, "7" => 26, "8" => 28, "9" => 25,
+            "TAB" => 48, "SPACE" => 49, "ENTER" => 36, "ESC" => 53, "BACKSPACE" => 51,
+            "CAPS" => 57, "LEFT" => 123, "RIGHT" => 124, "DOWN" => 125, "UP" => 126,
+            "GRAVE" => 10, "MINUS" => 27, "EQUAL" => 24, "LBRACKET" => 33,
+            "RBRACKET" => 30, "BACKSLASH" => 42, "SEMICOLON" => 41, "QUOTE" => 39,
+            "COMMA" => 43, "PERIOD" => 47, "SLASH" => 44,
+            "F1" => 122, "F2" => 120, "F3" => 99, "F4" => 118, "F5" => 96, "F6" => 97,
+            "F7" => 98, "F8" => 100, "F9" => 101, "F10" => 109, "F11" => 103, "F12" => 111,
+            _ => return None,
+        })
+    }
+
+    /// 用 AppleScript(System Events)触发组合键——辅助功能通道能穿透 WindowServer，
+    /// 触发 CGEvent 到不了的系统级快捷键（如 Ctrl+Up 调度中心）。已验证可用（mission_control）。
+    fn applescript_combo(keycode: u16, flags: u64) {
+        use std::process::Command;
+        let mut mods = Vec::new();
+        if flags & FLAG_CTRL != 0 { mods.push("control down"); }
+        if flags & FLAG_SHIFT != 0 { mods.push("shift down"); }
+        if flags & FLAG_ALT != 0 { mods.push("option down"); }
+        if flags & FLAG_CMD != 0 { mods.push("command down"); }
+        let script = if mods.is_empty() {
+            format!("tell application \"System Events\" to key code {}", keycode)
+        } else {
+            format!("tell application \"System Events\" to key code {} using {{{}}}",
+                    keycode, mods.join(", "))
+        };
+        if let Err(e) = Command::new("/usr/bin/osascript").args(["-e", &script]).output() {
+            tracing::warn!(target: "injector", "AppleScript组合键失败: {e}");
+        }
+    }
+
+    /// 注入组合键序列：带 ^ 后缀的键=长按锁存（全程按住），其余=点一下。
+    ///
+    /// 修饰键（Ctrl/Shift/Alt/Cmd）的锁存**不单独 post down/up**——那样系统未必把它
+    /// 计入后续事件的修饰状态，且 up 易丢失导致卡键。改为把修饰状态用 CGEventSetFlags
+    /// 嵌入到每个按键事件里，事件自带修饰位，系统天然正确处理、无需担心弹起。
+    /// 非修饰键的锁存（如长按锁住某字母）仍用单独 down/up。
+    pub fn key_combo(keys: &[String]) {
+        if keys.is_empty() { return; }
+        let mut flags: u64 = 0;
+        let mut extra_holds: Vec<u16> = Vec::new(); // 非修饰键的锁存
+        let mut taps: Vec<u16> = Vec::new();
+        for k in keys {
+            let held = k.ends_with('^');
+            let token = k.trim_end_matches('^');
+            let normal = strip_mod_prefix(token);
+            if held {
+                // 修饰键锁存 → 累积 flags
+                let f = match normal {
+                    "CTRL" => FLAG_CTRL, "SHIFT" => FLAG_SHIFT,
+                    "ALT" => FLAG_ALT, "CMD" | "WIN" => FLAG_CMD,
+                    _ => 0,
+                };
+                if f != 0 { flags |= f; }
+                else if let Some(code) = mac_keycode(token) { extra_holds.push(code); }
+            } else if let Some(code) = mac_keycode(token) {
+                taps.push(code);
+            }
+        }
+        if flags == 0 && extra_holds.is_empty() && taps.is_empty() { return; }
+
+        // 非修饰锁存键先按住
+        for &c in &extra_holds {
+            unsafe { post(CGEventCreateKeyboardEvent(std::ptr::null(), c, true)); }
+        }
+        // 有修饰键锁存 → AppleScript 穿透系统层（CGEvent 到不了 WindowServer）
+        if flags != 0 {
+            for &c in &taps {
+                applescript_combo(c, flags);
+            }
+        } else {
+            // 纯按键序列 → CGEvent，down/up 带 flags(0)
+            for &c in &taps {
+                unsafe {
+                    let down = CGEventCreateKeyboardEvent(std::ptr::null(), c, true);
+                    CGEventSetFlags(down, flags);
+                    post(down);
+                    let up = CGEventCreateKeyboardEvent(std::ptr::null(), c, false);
+                    CGEventSetFlags(up, flags);
+                    post(up);
+                }
+            }
+        }
+        // 逆序释放非修饰锁存键
+        for &c in extra_holds.iter().rev() {
+            unsafe { post(CGEventCreateKeyboardEvent(std::ptr::null(), c, false)); }
+        }
     }
 
     /// 注入单个数字键盘字符（0-9 / 小数点）。用主键盘键位的虚拟键码，作用于当前焦点窗口。
@@ -275,6 +391,63 @@ mod windows_impl {
         if !inputs.is_empty() { send(&inputs); }
     }
 
+    /// 去掉修饰键的 L/R 前缀（只对这些键去，避免误伤字母 L/R、方向键 LEFT/RIGHT）
+    fn strip_mod_prefix(token: &str) -> &str {
+        for base in ["CTRL", "SHIFT", "ALT", "CMD", "WIN"] {
+            if let Some(rest) = token.strip_prefix('L') { if rest == base { return rest; } }
+            if let Some(rest) = token.strip_prefix('R') { if rest == base { return rest; } }
+        }
+        token
+    }
+
+    /// Windows 虚拟键码映射（token 来自 Android 录入页，已归一为大写）。
+    fn win_keycode(token: &str) -> Option<u16> {
+        let t = strip_mod_prefix(token);
+        Some(match t {
+            "CTRL" => 0x11, "SHIFT" => 0x10, "ALT" => 0x12, "CMD" | "WIN" => 0x5B,
+            "TAB" => 0x09, "SPACE" => 0x20, "ENTER" => 0x0D, "ESC" => 0x1B,
+            "BACKSPACE" => 0x08, "CAPS" => 0x14,
+            "LEFT" => 0x25, "UP" => 0x26, "RIGHT" => 0x27, "DOWN" => 0x28,
+            "GRAVE" => 0xC0, "MINUS" => 0xBD, "EQUAL" => 0xBB,
+            "LBRACKET" => 0xDB, "RBRACKET" => 0xDD, "BACKSLASH" => 0xDC,
+            "SEMICOLON" => 0xBA, "QUOTE" => 0xDE, "COMMA" => 0xBC,
+            "PERIOD" => 0xBE, "SLASH" => 0xBF,
+            "F1" => 0x70, "F2" => 0x71, "F3" => 0x72, "F4" => 0x73,
+            "F5" => 0x74, "F6" => 0x75, "F7" => 0x76, "F8" => 0x77,
+            "F9" => 0x78, "F10" => 0x79, "F11" => 0x7A, "F12" => 0x7B,
+            _ => {
+                let b = t.as_bytes();
+                if b.len() == 1 {
+                    if b[0].is_ascii_uppercase() { b[0] as u16 }
+                    else if b[0].is_ascii_digit() { b[0] as u16 }
+                    else { return None }
+                } else { return None }
+            }
+        })
+    }
+
+    /// 注入组合键序列：带 ^ 后缀的键=长按锁存（全程按住），其余=点一下。
+    pub fn key_combo(keys: &[String]) {
+        if keys.is_empty() { return; }
+        let mut holds = Vec::new();
+        let mut taps = Vec::new();
+        for k in keys {
+            let held = k.ends_with('^');
+            let token = k.trim_end_matches('^');
+            let code = match win_keycode(token) { Some(c) => c, None => continue };
+            if held { holds.push(code); } else { taps.push(code); }
+        }
+        if holds.is_empty() && taps.is_empty() { return; }
+        let mut inputs = Vec::new();
+        for &c in &holds { inputs.push(key_input(c, false)); }
+        for &c in &taps {
+            inputs.push(key_input(c, false));
+            inputs.push(key_input(c, true));
+        }
+        for &c in holds.iter().rev() { inputs.push(key_input(c, true)); }
+        send(&inputs);
+    }
+
     pub fn key_char(ch: &str) {
         let vk: u16 = if ch.len() == 1 {
             let b = ch.as_bytes()[0];
@@ -323,5 +496,7 @@ pub fn release_all() {}
 pub fn mission_control() {}
 #[cfg(not(any(target_os = "macos", target_os = "windows")))]
 pub fn key_char(_ch: &str) {}
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
+pub fn key_combo(_keys: &[String]) {}
 #[cfg(not(any(target_os = "macos", target_os = "windows")))]
 pub fn double_click() {}
