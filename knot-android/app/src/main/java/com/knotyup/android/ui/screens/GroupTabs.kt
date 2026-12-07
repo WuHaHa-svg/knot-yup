@@ -392,7 +392,7 @@ internal fun TouchpadTab(t: (String) -> String, members: List<DeviceInfo>) {
                             else -> t("pc_random")
                         }
                     ) { particleDialog = "color" }
-                    // 烟花模式只开放颜色+扩散速度；涟漪保留全部选项
+                    // 烟花模式只开放颜色；涟漪保留全部选项（含扩散速度）
                     if (particleStyle == "ripple") {
                         SettingClick(t("touchpad_particle_size"), t("touchpad_particle_size_tip"),
                             "${String.format("%.2f", particleSize)}dp"
@@ -400,10 +400,10 @@ internal fun TouchpadTab(t: (String) -> String, members: List<DeviceInfo>) {
                         SettingClick(t("touchpad_particle_count"), t("touchpad_particle_count_tip"),
                             particleCount.toString()
                         ) { particleDialog = "count" }
+                        SettingClick(t("touchpad_particle_speed"), t("touchpad_particle_speed_tip"),
+                            particleSpeed.toInt().toString()
+                        ) { particleDialog = "speed" }
                     }
-                    SettingClick(t("touchpad_particle_speed"), t("touchpad_particle_speed_tip"),
-                        particleSpeed.toInt().toString()
-                    ) { particleDialog = "speed" }
                     if (particleStyle == "ripple") {
                         SettingSwitch(t("touchpad_particle_trail"), t("touchpad_particle_trail_tip"), particleTrail, t, onToggle = {
                             particleTrail = it; TouchpadSettings.particleTrail = it; previewReplayKey++

@@ -37,6 +37,7 @@ class FireworkSystem {
         var launchSpeed = 0f
         var palette: IntArray = intArrayOf()
         var randomColor = false
+        var secondary = false // 这朵烟花是否带二次绽放（以烟花为单位随机）
     }
     private class Spark {
         var alive = false
@@ -50,6 +51,11 @@ class FireworkSystem {
         val trailY = FloatArray(TRAIL_LEN)
         var trailHead = 0
         var trailCount = 0
+        // 二次绽放：
+        var secondary = false     // 是否为碎星（子粒子）
+        var burstAtEnd = false    // 主粒子在寿命终点是否炸出碎星
+        var flickerPhase = 0f     // 碎星闪烁相位（随机，错落）
+        var flickerSpeed = 0f     // 碎星闪烁频率
     }
     private class Smoke {
         var alive = false
@@ -88,6 +94,8 @@ class FireworkSystem {
         r.argb = if (randomColor) palette[random.nextInt(palette.size)] else palette[0]
         r.palette = palette
         r.randomColor = randomColor
+        // 以「一朵烟花」为单位随机决定是否带二次绽放（不是粒子级随机）
+        r.secondary = random.nextFloat() < SECONDARY_CHANCE
         r.smokeAcc = 0f
     }
 
@@ -111,10 +119,45 @@ class FireworkSystem {
             val picked = if (r.randomColor) r.palette[random.nextInt(r.palette.size)] else r.palette[0]
             s.argb = brighten(picked)
             s.age = 0f
-            // 周期在合理范围内拉开差距：0.7~2.2s，避免一口气全消失
-            s.life = 0.7f + random.nextFloat() * 1.5f
+            // 生命周期 = 从绽放到消散的时长。初速已随速度设置放大(speedScale)，
+            // 这里让寿命反向缩放，使「初速×寿命=绽放半径」与速度设置无关：
+            // 速度设置只决定绽放过程快慢，大小保持原来的随机区间；
+            // 0.7~2.2s 的个体随机参差、阻尼减速全部保留（默认180时观感与原来完全一致）。
+            s.life = (0.7f + random.nextFloat() * 1.5f) / speedScale
             s.smokeAcc = 0f
             s.trailHead = 0; s.trailCount = 0
+            s.secondary = false
+            s.burstAtEnd = r.secondary // 整朵花继承同一标记
+            s.flickerPhase = 0f; s.flickerSpeed = 0f
+        }
+    }
+
+    /**
+     * 二次绽放：主粒子在寿命终点炸出一簇碎星。
+     * 碎星统一暖白/金色（碎银感），更小、寿命短、带闪烁（忽明忽暗）；
+     * 继承母粒子的位置与少量初速，向外再扩散一圈。
+     */
+    private fun burstSecondary(parent: Spark) {
+        for (i in 0 until SECONDARY_COUNT) {
+            val s = sparks[sparkCursor]
+            sparkCursor = (sparkCursor + 1) % SPARK_CAP
+            val angle = (i.toFloat() / SECONDARY_COUNT) * 6.28318f + random.nextFloat() * 0.5f
+            val speed = (SECONDARY_SPEED_BASE + random.nextFloat() * SECONDARY_SPEED_VAR)
+            s.alive = true
+            s.x = parent.x; s.y = parent.y
+            // 继承母粒子一小部分速度 + 新的扩散速度
+            s.vx = parent.vx * 0.25f + kotlin.math.cos(angle) * speed
+            s.vy = parent.vy * 0.25f + kotlin.math.sin(angle) * speed
+            // 暖白/金色系（碎银感）
+            s.argb = SECONDARY_COLORS[random.nextInt(SECONDARY_COLORS.size)]
+            s.age = 0f
+            s.life = SECONDARY_LIFE_BASE + random.nextFloat() * SECONDARY_LIFE_VAR
+            s.smokeAcc = 999f // 碎星不留烟雾（避免糊成一片），下面 update 会跳过
+            s.trailHead = 0; s.trailCount = 0
+            s.secondary = true
+            s.burstAtEnd = false
+            s.flickerPhase = random.nextFloat() * 6.28318f
+            s.flickerSpeed = SECONDARY_FLICKER_BASE + random.nextFloat() * SECONDARY_FLICKER_VAR
         }
     }
 
@@ -148,8 +191,9 @@ class FireworkSystem {
             s.x += s.vx * dt
             s.y += s.vy * dt
             s.age += dt
-            s.smokeAcc += dt
-            if (s.smokeAcc >= SMOKE_INTERVAL) {
+            // 碎星不留烟雾
+            if (!s.secondary) s.smokeAcc += dt
+            if (!s.secondary && s.smokeAcc >= SMOKE_INTERVAL) {
                 s.smokeAcc -= SMOKE_INTERVAL
                 // 记录历史位置：拖尾沿此绘制，与烟雾同一路径
                 s.trailX[s.trailHead] = s.x
@@ -158,7 +202,10 @@ class FireworkSystem {
                 if (s.trailCount < TRAIL_LEN) s.trailCount++
                 emitSmoke(s.x, s.y, -s.vx * 0.05f, -s.vy * 0.05f, 0.28f, smokeColor(s.argb))
             }
-            if (s.age >= s.life) s.alive = false
+            if (s.age >= s.life) {
+                if (s.burstAtEnd) burstSecondary(s) // 寿命终点二次绽放
+                s.alive = false
+            }
         }
         // 烟雾：受重力下垂 + 缓慢膨胀淡出
         for (m in smokes) {
@@ -188,8 +235,15 @@ class FireworkSystem {
         for (r in rockets) if (r.alive) action(RenderItem(Kind.ROCKET, r.x, r.y, 3f, 1f, r.argb))
         for (s in sparks) if (s.alive) {
             val t = (s.age / s.life).coerceIn(0f, 1f)
-            val fade = (1f - t * t).coerceIn(0f, 1f) // 后期渐隐更自然
-            action(RenderItem(Kind.SPARK, s.x, s.y, SPARK_RADIUS, fade, s.argb, s.trailX, s.trailY, s.trailCount, s.trailHead))
+            var fade = (1f - t * t).coerceIn(0f, 1f) // 后期渐隐更自然
+            var radius = SPARK_RADIUS
+            if (s.secondary) {
+                // 碎星：更小 + 高频闪烁（忽明忽暗，碎银感）
+                radius = SECONDARY_RADIUS
+                val flicker = 0.55f + 0.45f * kotlin.math.sin(s.age * s.flickerSpeed + s.flickerPhase)
+                fade *= flicker.coerceIn(0.1f, 1f)
+            }
+            action(RenderItem(Kind.SPARK, s.x, s.y, radius, fade, s.argb, s.trailX, s.trailY, s.trailCount, s.trailHead))
         }
         for (m in smokes) if (m.alive) {
             val fade = (1f - m.age / m.life).coerceIn(0f, 1f) * 0.5f
@@ -218,7 +272,7 @@ class FireworkSystem {
 
     companion object {
         const val ROCKET_CAP = 8
-        const val SPARK_CAP = 600
+        const val SPARK_CAP = 1500 // 扩容：容纳多朵带二次绽放的烟花(60主 + 60×12碎星)
         const val SMOKE_CAP = 800
         const val BURST_COUNT = 60
         const val BURST_SPEED_BASE = 180f
@@ -229,5 +283,18 @@ class FireworkSystem {
         const val TRAIL_LEN = 18            // 拖尾历史点数（与烟雾同步）
         const val SMOKE_INTERVAL = 0.02f
         const val SMOKE_GROW = 18f
+
+        // ── 二次绽放（碎星）──
+        const val SECONDARY_CHANCE = 0.5f        // 每朵烟花带二次绽放的概率
+        const val SECONDARY_COUNT = 12           // 每颗主粒子炸出的碎星数
+        const val SECONDARY_SPEED_BASE = 35f
+        const val SECONDARY_SPEED_VAR = 65f
+        const val SECONDARY_LIFE_BASE = 0.5f
+        const val SECONDARY_LIFE_VAR = 0.5f
+        const val SECONDARY_RADIUS = 1.4f        // 比主粒子(3.4)小得多
+        const val SECONDARY_FLICKER_BASE = 30f   // 闪烁频率(弧度/秒)
+        const val SECONDARY_FLICKER_VAR = 25f
+        /** 暖白/金色系（碎银感） */
+        val SECONDARY_COLORS = intArrayOf(0xFFFFFFF0.toInt(), 0xFFFFF6D5.toInt(), 0xFFFFE9A8.toInt(), 0xFFFFD970.toInt())
     }
 }
