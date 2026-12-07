@@ -73,6 +73,8 @@ import kotlinx.coroutines.launch
 internal fun FileTab(t: (String) -> String, members: List<DeviceInfo>, seenFileItems: MutableSet<String>) {
     val groupFiles by AppState.groupFiles.collectAsState()
     val transferTasks by AppState.transferTasks.collectAsState()
+    val localProgress by AppState.localProgress.collectAsState()
+    val myId = AppState.device.id
     var viewDevice by remember { mutableStateOf<String?>(null) }
     var confirmRemove by remember { mutableStateOf<SharedFile?>(null) }
     var confirmCancelTask by remember { mutableStateOf<TransferTask?>(null) }
@@ -158,7 +160,12 @@ internal fun FileTab(t: (String) -> String, members: List<DeviceInfo>, seenFileI
                         val ongoing = ordered.filter { it.status == TaskStatus.QUEUING || it.status == TaskStatus.TRANSFERRING }
                         val finished = ordered.filter { it.status == TaskStatus.DONE || it.status == TaskStatus.FAILED || it.status == TaskStatus.CANCELLED }
                         (ongoing + finished).forEach { task ->
-                            TransferTaskRow(task, t) { confirmCancelTask = task }
+                            val isParty = myId == task.seederId || myId == task.downloaderId
+                            TransferTaskRow(
+                                task, t,
+                                localPercent = localProgress[task.taskId],
+                                isParty = isParty,
+                            ) { confirmCancelTask = task }
                         }
                     }
                     Spacer(Modifier.height(6.dp))
@@ -317,7 +324,13 @@ private fun DeviceFolderRow(member: DeviceInfo, count: Int, onClick: () -> Unit)
 
 /** 传输中心任务行：方向图标 + 文件名 + 对方 + 状态/进度条（只读）。 */
 @Composable
-private fun TransferTaskRow(task: TransferTask, t: (String) -> String, onCancel: (String) -> Unit) {
+private fun TransferTaskRow(
+    task: TransferTask,
+    t: (String) -> String,
+    localPercent: Int?,      // 当事人本地进度；其他成员为 null
+    isParty: Boolean,        // 是否传输当事人（仅当事人可取消/看进度）
+    onCancel: (String) -> Unit,
+) {
     val statusText = when (task.status) {
         TaskStatus.QUEUING -> t("task_queuing")
         TaskStatus.TRANSFERRING -> t("task_transferring")
@@ -337,7 +350,10 @@ private fun TransferTaskRow(task: TransferTask, t: (String) -> String, onCancel:
         append(" ")
         append(downloaderName)
     }
-    val pct = if (task.status == TaskStatus.DONE) 100 else task.progress.coerceIn(0, 100)
+    // 进度只有当事人知道：当事人用本地进度；其他成员不显示进度（记录里 progress 恒 0）
+    val pct = if (task.status == TaskStatus.DONE) 100
+              else if (isParty) (localPercent ?: task.progress).coerceIn(0, 100)
+              else 0
     Row(
         Modifier.fillMaxWidth().padding(vertical = 3.dp)
             .clip(RoundedCornerShape(10.dp))
@@ -380,6 +396,7 @@ private fun TransferTaskRow(task: TransferTask, t: (String) -> String, onCancel:
             Text(
                 if (task.status == TaskStatus.FAILED && task.error.isNotBlank()) "$statusText · ${task.error}"
                 else if (task.status == TaskStatus.QUEUING) statusText
+                else if (!isParty) statusText   // 其他成员只看记录状态，不看进度
                 else "$statusText · $pct%",
                 fontSize = 11.sp,
                 // 状态配色：排队灰 / 传输中主色 / 已完成绿 / 失败红 / 已取消灰
@@ -392,8 +409,8 @@ private fun TransferTaskRow(task: TransferTask, t: (String) -> String, onCancel:
                 },
                 maxLines = 2,
             )
-            // 仅进行中显示取消按钮；任何成员都可取消，无归属限制
-            if (task.status == TaskStatus.QUEUING || task.status == TaskStatus.TRANSFERRING) {
+            // 仅当事人在进行中可取消；其他成员只能看记录
+            if (isParty && (task.status == TaskStatus.QUEUING || task.status == TaskStatus.TRANSFERRING)) {
                 TextButton(
                     onClick = { onCancel(task.taskId) },
                     contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp),

@@ -215,10 +215,35 @@ function setPanel(tab) {
 }
 
 /** 传输中心：全群任务列表（只读）。数据源 = knot://file-tasks → state.transferTasks。 */
+/** 原地更新某个任务的进度条与百分比文字（不重建 DOM，保证取消按钮点击稳定）。 */
+function updateTaskProgress(taskId, pct) {
+  const box = $('transferList');
+  if (!box) return;
+  const btn = box.querySelector('.t-cancel[data-cancel="' + CSS.escape(taskId) + '"]');
+  if (!btn) return; // 任务已结束（无取消按钮）→ 不更新
+  const row = btn.closest('.transfer-row');
+  if (!row) return;
+  const bar = row.querySelector('.t-bar i');
+  if (bar) bar.style.width = pct + '%';
+  const meta = row.querySelector('.t-meta');
+  if (meta) {
+    const labelEl = meta.firstChild;
+    if (labelEl && labelEl.nodeType === Node.TEXT_NODE) {
+      const label = labelEl.textContent.split(' · ')[0];
+      labelEl.textContent = label + ' · ' + pct + '%';
+    }
+  }
+}
+
 function renderTasks() {
   const box = $('transferList');
   if (!box) return;
   const tasks = state.transferTasks || [];
+  // 结构签名：只有任务集合/状态变化才重建 DOM；否则保留现有按钮节点，
+  // 避免进度刷新把取消按钮换掉导致点击丢失。
+  const sig = tasks.map(x => x.task_id + ':' + x.status).join('|');
+  if (box._tasksSig === sig && box.children.length) return;
+  box._tasksSig = sig;
   if (!tasks.length) {
     box.innerHTML = `<div class="empty">${t('tasks_empty')}</div>`;
     return;
@@ -235,12 +260,17 @@ function renderTasks() {
       queuing: t('task_queuing'), transferring: t('task_transferring'),
       done: t('task_done'), failed: t('task_failed'), cancelled: t('task_cancelled'),
     })[x.status] || x.status;
+    // 进度只有当事人知道：本地进度优先；其他成员只看记录状态
+    const myId = state.device && state.device.id;
+    const isParty = myId && (myId === x.seeder_id || myId === x.downloader_id);
+    const localPct = (state.localProgress || {})[x.task_id];
+    const pct = x.status === 'done' ? 100 : (isParty ? (localPct != null ? localPct : (x.progress || 0)) : 0);
     const meta = x.status === 'failed'
       ? `${label}${x.error ? ' · ' + escapeHtml(x.error) : ''}`
-      : x.status === 'queuing' ? label : `${label} · ${x.progress}%`;
-    const pct = x.status === 'done' ? 100 : (x.progress || 0);
-    // 仅进行中（queuing/transferring）显示取消按钮；任何成员都可取消，无归属限制
-    const cancelBtn = (x.status === 'queuing' || x.status === 'transferring')
+      : x.status === 'queuing' ? label
+      : isParty ? `${label} · ${pct}%` : label;
+    // 仅当事人在进行中可取消；其他成员只能看记录（群主后端同样校验当事人身份）
+    const cancelBtn = (isParty && (x.status === 'queuing' || x.status === 'transferring'))
       ? `<button class="t-cancel" data-cancel="${escapeHtml(x.task_id)}" data-cancel-name="${escapeHtml(x.name)}" title="${t('task_cancel')}">${t('task_cancel')}</button>`
       : '';
     return `<li class="transfer-row ${x.status}">
@@ -254,18 +284,17 @@ function renderTasks() {
     </li>`;
   };
   box.innerHTML = [...ongoing, ...finished].map(row).join('');
-  // 取消按钮事件：调后端 cancel_task；按钮立即禁用防重复点击（群主终态锁定兜底幂等）
+  // 取消按钮事件（DOM 只在任务状态变化时重建，配合上面的签名保护，绑定稳定）
   box.querySelectorAll('.t-cancel').forEach((btn) => {
     btn.onclick = async (e) => {
       e.stopPropagation();
       const id = btn.dataset.cancel;
       const name = btn.dataset.cancelName || '';
-      // 二次确认（复用统一确认弹窗：与退出群/删除文件同款）
       const ok = await showConfirm(
         t('task_cancel'), t('confirm_cancel_task_msg', { name }),
         t('confirm_ok'), t('confirm_cancel'),
       );
-      if (!ok) return; // 取消：关闭弹窗即可，不动作
+      if (!ok) return;
       btn.disabled = true;
       try { await invoke('cancel_task', { taskId: id }); }
       catch (err) { console.error('cancel_task failed', err); btn.disabled = false; }

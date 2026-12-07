@@ -265,9 +265,9 @@ async fn serve_one_inner(
     let path = resolver(&req.src_file_id).ok_or_else(|| "文件不在本地清单".to_string())?;
     let meta = tokio::fs::metadata(&path).await.map_err(|e| format!("读取文件元数据: {e}"))?;
     let size = meta.len();
-    // 计算整文件 sha256（流式）
-    let sha256 = hash_file(&path).await.map_err(|e| format!("计算 sha256: {e}"))?;
-    write_frame(stream, &SeedControl::ok(size, sha256)).await.map_err(|e| format!("发 ok: {e}"))?;
+    // 不计算整文件 sha256：局域网可信环境，TCP 可靠按序 + AES-GCM 每块认证已足够。
+    // 8G 文件算 sha 要几十秒，下载端会在等 ok 帧时超时。直接发 size 开始传输。
+    write_frame(stream, &SeedControl::ok(size, String::new())).await.map_err(|e| format!("发 ok: {e}"))?;
 
     let cipher = Cipher::from_pin(pin);
     let mut file = tokio::fs::File::open(&path).await.map_err(|e| format!("打开文件: {e}"))?;
@@ -340,6 +340,7 @@ pub async fn fetch_file(
     dest: &Path,
     task_id: &str,
     mut cancel: Option<watch::Receiver<bool>>,
+    on_progress: Option<&(dyn Fn(u64, u64) + Send + Sync)>, // 本地进度回调（不进 WS 记录）
 ) -> Result<DownloadResult, String> {
     // 取消：直接返回（stream 在函数返回时 drop → 对端写块失败自然中止）+ 清理 partial。
     // 纯流式下不再有 ACK 通道，关闭连接本身即是最彻底的中止通知。
@@ -370,7 +371,7 @@ pub async fn fetch_file(
     };
     write_frame(&mut stream, &req).await.map_err(|e| format!("发请求头: {e}"))?;
     // 等首帧 ok（排队阶段可能阻塞在供种端闸门）；此处也要响应取消
-    let (size, expect_sha) = loop {
+    let size = loop {
         tokio::select! {
             changed = async {
                 match cancel.as_mut() {
@@ -384,7 +385,7 @@ pub async fn fetch_file(
             }
             r = read_frame::<SeedControl>(&mut stream) => {
                 match r {
-                    Ok(ctl) if ctl.ok => break (ctl.size, ctl.sha256),
+                    Ok(ctl) if ctl.ok => break ctl.size,
                     Ok(ctl) => return Err(format!("供种者拒绝: {}", ctl.error)),
                     Err(e) => return Err(format!("供种者响应异常: {e}")),
                 }
@@ -400,7 +401,6 @@ pub async fn fetch_file(
     let mut file = tokio::fs::File::create(&partial)
         .await
         .map_err(|e| format!("创建临时文件: {e}"))?;
-    let mut hasher = Sha256::new();
     let mut received: u64 = 0;
     let mut enc: Vec<u8> = Vec::with_capacity(FILE_CHUNK_SIZE + 64);
     loop {
@@ -427,9 +427,9 @@ pub async fn fetch_file(
         enc.resize(enc_len, 0);
         stream.read_exact(&mut enc).await.map_err(|e| format!("读块: {e}"))?;
         let plain = cipher.decrypt_chunk(&enc).map_err(|e| format!("解密块: {e}"))?;
-        hasher.update(&plain);
         file.write_all(&plain).await.map_err(|e| format!("写块: {e}"))?;
         received += plain.len() as u64;
+        if let Some(cb) = on_progress { cb(received, size); }
         if received >= size {
             break;
         }
@@ -437,13 +437,7 @@ pub async fn fetch_file(
     file.flush().await.map_err(|e| format!("刷盘: {e}"))?;
     drop(file);
 
-    // 校验整文件 sha256
-    let got_sha = hasher.finalize().encode_hex();
-    if got_sha != expect_sha {
-        let _ = tokio::fs::remove_file(&partial).await;
-        write_frame(&mut stream, &SeedControl::err("HASH_MISMATCH")).await.ok();
-        return Err(format!("sha256 不符: 期望 {expect_sha} 实得 {got_sha}"));
-    }
+    // 不做整文件 sha256 校验（局域网可信 + TCP + AES-GCM 块认证已足够），直接落盘
     // 原子改名 partial → dest
     tokio::fs::rename(&partial, dest)
         .await
@@ -453,24 +447,9 @@ pub async fn fetch_file(
     Ok(DownloadResult {
         name: name.into(),
         size,
-        sha256: got_sha,
+        sha256: String::new(),
         mime: mime.into(),
     })
-}
-
-/// sha256 流式计算整文件
-async fn hash_file(path: &Path) -> Result<String, io::Error> {
-    let mut file = tokio::fs::File::open(path).await?;
-    let mut hasher = Sha256::new();
-    let mut buf = vec![0u8; 64 * 1024];
-    loop {
-        let n = file.read(&mut buf).await?;
-        if n == 0 {
-            break;
-        }
-        hasher.update(&buf[..n]);
-    }
-    Ok(hasher.finalize().encode_hex())
 }
 
 /// 计算文件 sha256 hex（同步，供上层登记清单用）。
@@ -494,7 +473,7 @@ mod tests {
     use super::*;
     use tokio::io::AsyncWriteExt;
 
-    /// 全链路：seeder 起服务 → fetch 分块下载 → sha256 校验 → 落盘一致；错误 token 被拒。
+    /// 全链路：seeder 起服务 → fetch 分块下载 → 落盘一致；错误 token 被拒。
     #[tokio::test]
     async fn seed_fetch_roundtrip() {
         let dir = std::env::temp_dir().join(format!("knot-file-test-{}", protocol_now()));
@@ -540,13 +519,14 @@ mod tests {
             &dest,
             "task-test-1",
             None,
+            None,
         )
         .await
         .expect("下载应成功");
         assert_eq!(result.size, payload.len() as u64);
         let got = tokio::fs::read(&dest).await.unwrap();
         assert_eq!(got, payload, "落盘内容须与源一致");
-        assert!(result.sha256.len() == 64);
+        assert!(result.sha256.is_empty(), "不再计算整文件 sha256");
 
         // 错误 token（PIN 不对）应被拒
         let dest2 = dir.join("dst2.bin");
@@ -560,6 +540,7 @@ mod tests {
             "application/octet-stream",
             &dest2,
             "task-test-bad",
+            None,
             None,
         )
         .await;

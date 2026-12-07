@@ -333,6 +333,7 @@ async fn handle_migrate(app: AppHandle, state: SharedState, addr: String, pin: S
 /// 供种端任务事件 → ws 上报（群主走本地方法，成员走 client）。
 /// 设计见 docs/transfer-center.md：queuing/started/progress/done 由供种方上报。
 pub(crate) async fn forward_task_events(
+    app: AppHandle,
     state: SharedState,
     mut rx: tokio::sync::mpsc::UnboundedReceiver<knot_core::protocol::TaskEvent>,
 ) {
@@ -357,14 +358,11 @@ pub(crate) async fn forward_task_events(
                 }
             }
             TaskEvent::Progress { task_id, transferred, total } => {
+                // 进度只当事人本地知道：emit 给本机前端，不上报 WS、不写传输记录
                 let progress = if *total == 0 { 0 } else { (*transferred * 100 / *total).min(100) as u32 };
-                if let Some(server) = &s.server {
-                    server.local_task_event(ev.clone()).await;
-                } else if let Some(client) = &s.client {
-                    if let Err(e) = client.send_task_progress(task_id.clone(), progress, *transferred).await {
-                        dlog("evt/task", format!("进度上报失败: {e}"));
-                    }
-                }
+                let _ = app.emit("knot://file-progress", serde_json::json!({
+                    "task_id": task_id, "progress": progress, "transferred": transferred, "total": total,
+                }));
             }
             TaskEvent::Failed { task_id, error } => {
                 if let Some(server) = &s.server {

@@ -297,10 +297,6 @@ impl GroupClient {
     pub async fn send_task_started(&self, task_id: String) -> Result<(), String> {
         self.send_task_msg(Message::FileTaskStarted { task_id }).await
     }
-    /// ④ 供种方节流进度。
-    pub async fn send_task_progress(&self, task_id: String, progress: u32, transferred: u64) -> Result<(), String> {
-        self.send_task_msg(Message::FileTaskProgress { task_id, progress, transferred }).await
-    }
     /// ⑤ 供种方完成。
     pub async fn send_task_finish(&self, task_id: String) -> Result<(), String> {
         self.send_task_msg(Message::FileTaskFinish { task_id }).await

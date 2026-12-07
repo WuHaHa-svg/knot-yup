@@ -137,6 +137,17 @@ async function main() {
     if (typeof renderTasks === 'function' && (typeof activePanel === 'undefined' || activePanel === 'tasks')) renderTasks();
   });
 
+  // 当事人本地进度：只有上传/下载双方能收到，不进群任务记录、不广播给其他成员。
+  // 关键：只原地更新进度条/百分比，绝不重建列表 DOM——进度每 64KB 一次（十几毫秒），
+  // 重建 DOM 会导致用户点击取消按钮时 mousedown/mouseup 之间元素被替换，click 事件丢失（点了没反应）。
+  await listen('knot://file-progress', (e) => {
+    const p = e.payload || {};
+    if (!p.task_id) return;
+    state.localProgress = state.localProgress || {};
+    state.localProgress[p.task_id] = p.progress || 0;
+    if (typeof updateTaskProgress === 'function') updateTaskProgress(p.task_id, p.progress || 0);
+  });
+
   // 调试入口：双击首页右下角版号 → 系统浏览器打开实时日志页（软件继续运行）
   $('versionBadge').ondblclick = () => window.open('http://127.0.0.1:45692', '_blank');
   // 版号动态读取（真相源 = Cargo.toml package.version，tauri.conf.json 已设 null 继承）

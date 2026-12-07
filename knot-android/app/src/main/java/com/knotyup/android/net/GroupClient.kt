@@ -218,9 +218,6 @@ class GroupClient(
     fun sendTaskQueued(taskId: String): Boolean = sendTaskMsg(Msg.FileTaskQueued(taskId))
     /** ③ 供种方开始发送。 */
     fun sendTaskStarted(taskId: String): Boolean = sendTaskMsg(Msg.FileTaskStarted(taskId))
-    /** ④ 供种方节流进度。 */
-    fun sendTaskProgress(taskId: String, progress: Int, transferred: Long): Boolean =
-        sendTaskMsg(Msg.FileTaskProgress(taskId, progress, transferred))
     /** ⑤ 供种方完成。 */
     fun sendTaskFinish(taskId: String): Boolean = sendTaskMsg(Msg.FileTaskFinish(taskId))
     /** ⑥ 失败（双方都报，幂等）。 */

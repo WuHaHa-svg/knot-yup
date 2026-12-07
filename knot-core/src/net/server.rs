@@ -265,16 +265,6 @@ impl GroupServer {
                             }).await;
                             tasks_server.broadcast_tasks().await;
                         }
-                        Some(Message::FileTaskProgress { task_id, progress, transferred }) => {
-                            tasks_server.update_task(&task_id, |t| {
-                                if t.status == TaskStatus::Transferring && progress >= t.progress {
-                                    t.progress = progress.min(100);
-                                    t.transferred = transferred;
-                                    t.updated_at = protocol::now_ms();
-                                }
-                            }).await;
-                            tasks_server.broadcast_tasks().await;
-                        }
                         Some(Message::FileTaskFinish { task_id }) => {
                             tasks_server.update_task(&task_id, |t| {
                                 if t.status == TaskStatus::Transferring {
@@ -302,9 +292,10 @@ impl GroupServer {
                         Some(Message::FileTaskCancel { task_id, canceller_id, canceller_name }) => {
                             tracing::debug!(target: "ws/server", "<- file_task_cancel [{peer}] id={} by={}",
                                 task_id, canceller_id);
-                            // 仅 queuing/transferring 可取消；终态幂等忽略
+                            // 仅当事人（供种者/下载者）可取消；其他成员只能看记录。终态幂等忽略。
                             tasks_server.update_task(&task_id, |t| {
-                                if t.status == TaskStatus::Queuing || t.status == TaskStatus::Transferring {
+                                let is_party = canceller_id == t.seeder_id || canceller_id == t.downloader_id;
+                                if is_party && (t.status == TaskStatus::Queuing || t.status == TaskStatus::Transferring) {
                                     t.status = TaskStatus::Cancelled;
                                     t.canceller_id = canceller_id;
                                     t.canceller_name = canceller_name;
@@ -473,17 +464,9 @@ impl GroupServer {
                     }
                 }).await;
             }
-            Progress { task_id, transferred, total } => {
-                self.update_task(&task_id, |t| {
-                    if t.status == TaskStatus::Transferring {
-                        let p = if total == 0 { 0 } else { (transferred * 100 / total).min(100) as u32 };
-                        if p >= t.progress {
-                            t.progress = p; t.transferred = transferred;
-                            t.updated_at = protocol::now_ms();
-                        }
-                    }
-                }).await;
-            }
+            // 进度不上报、不入传输记录：只有当事人本地知道（本地UI/通知栏）。
+            // 群成员看到的记录只有状态（queuing/transferring/done/failed/cancelled），无进度。
+            Progress { .. } => {}
             Done { task_id } => {
                 self.update_task(&task_id, |t| {
                     if t.status == TaskStatus::Transferring {
@@ -516,7 +499,8 @@ impl GroupServer {
     /// 群主本机取消任务（取消方为群主自己时，无 ws 自连接）。
     pub async fn local_task_cancel(&self, task_id: &str, canceller_id: String, canceller_name: String) {
         self.update_task(task_id, |t| {
-            if t.status == TaskStatus::Queuing || t.status == TaskStatus::Transferring {
+            let is_party = canceller_id == t.seeder_id || canceller_id == t.downloader_id;
+            if is_party && (t.status == TaskStatus::Queuing || t.status == TaskStatus::Transferring) {
                 t.status = TaskStatus::Cancelled;
                 t.canceller_id = canceller_id;
                 t.canceller_name = canceller_name;

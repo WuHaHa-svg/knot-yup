@@ -332,7 +332,7 @@ pub(crate) async fn remove_files(
 /// 下载是纯本地行为——不登记到本地共享清单、不广播 file_add、不成为供种者（闭环已取消）。
 #[tauri::command]
 pub(crate) async fn download_file(
-    _app: AppHandle,
+    app: AppHandle,
     state: State<'_, SharedState>,
     seed_device_id: String,
     src_file_id: String,
@@ -395,10 +395,18 @@ pub(crate) async fn download_file(
     // 本机取消信号：cancel_task command 持有 Sender，置 true 后 fetch_file 在 select 处中止
     let (cancel_tx, cancel_rx) = tokio::sync::watch::channel(false);
     state.task_cancels.lock().await.insert(task_id.clone(), cancel_tx);
+    let progress_task = task_id.clone();
+    let progress_app = app.clone();
     let result = fetch_file(
         &seed_addr, &pin, &src_file_id, &seed_device_id, &my_id,
         &src_meta.name, &src_meta.mime, dest_path, &task_id,
         Some(cancel_rx),
+        Some(&|received: u64, total: u64| {
+            let p = if total == 0 { 0 } else { (received * 100 / total).min(100) as u32 };
+            let _ = progress_app.emit("knot://file-progress", serde_json::json!({
+                "task_id": progress_task, "progress": p, "transferred": received, "total": total,
+            }));
+        }),
     )
     .await;
     // 传输结束：移除取消句柄
@@ -443,7 +451,7 @@ pub(crate) async fn cancel_task(
     if let Some(tx) = state.task_cancels.lock().await.get(&task_id) {
         let _ = tx.send(true);
     }
-    // 本机供种中的任务：中止 serve_one 写块（不依赖对端关 socket 的连带效应）
+    // 本机供种中的任务：中止 serve_one 写块
     state.files.cancel_seed(&task_id).await;
     let (my_id, my_name) = {
         let d = state.device.lock().await;

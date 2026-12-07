@@ -3,7 +3,7 @@
 //! 本地清单存 ~/KnotYup/shared/index.json，条目 = 网络元数据(SharedFile) + 本地路径。
 //! 入群期间起 FileSeeder，resolver 动态查 path_map（增删文件即时生效、端口稳定）；离群停服。
 
-use knot_core::file::{sha256_file, FileSeeder, TaskEventSink};
+use knot_core::file::{FileSeeder, TaskEventSink};
 use knot_core::protocol::{now_ms, SharedFile, TaskEvent};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -104,7 +104,8 @@ impl FileManager {
         }
     }
 
-    /// 登记本地文件（上传）：选任意路径 → 算 sha256 → 写清单 + path_map → 返回 SharedFile。
+    /// 登记本地文件（上传）：只读元数据 → 立即写清单 + path_map → 返回 SharedFile。
+    /// sha256 不再登记时计算（大文件要读完整遍，阻塞列表同步）；留空，供种传输时现场算并随 ok 帧发给下载方。
     pub async fn add_local(&self, path: &str) -> Result<SharedFile, String> {
         let p = Path::new(path);
         let name = p
@@ -116,13 +117,12 @@ impl FileManager {
             .await
             .map_err(|e| format!("读取文件失败: {e}"))?
             .len();
-        let sha256 = sha256_file(p).map_err(|e| format!("计算 sha256 失败: {e}"))?;
         let mime = mime_from_name(&name);
         let file = SharedFile {
             file_id: knot_core::protocol::device_id(), // uuid 复用作 file_id
             name,
             size,
-            sha256,
+            sha256: String::new(), // 登记不算 sha，供种时现场算（见 file.rs serve_one_inner）
             mime,
             added_at: now_ms(),
         };

@@ -174,8 +174,6 @@ sealed class Msg {
     data class FileTaskQueued(val taskId: String) : Msg()
     /** 传输中心③：供种方开始发送 */
     data class FileTaskStarted(val taskId: String) : Msg()
-    /** 传输中心④：供种方节流进度 */
-    data class FileTaskProgress(val taskId: String, val progress: Int, val transferred: Long) : Msg()
     /** 传输中心⑤：供种方完成 */
     data class FileTaskFinish(val taskId: String) : Msg()
     /** 传输中心⑥：失败（双方都报，幂等） */
@@ -214,8 +212,6 @@ sealed class Msg {
             is FileTaskAdd -> JSONObject().put("type", "file_task_add").put("task", task.toJson())
             is FileTaskQueued -> JSONObject().put("type", "file_task_queued").put("task_id", taskId)
             is FileTaskStarted -> JSONObject().put("type", "file_task_started").put("task_id", taskId)
-            is FileTaskProgress -> JSONObject().put("type", "file_task_progress")
-                .put("task_id", taskId).put("progress", progress).put("transferred", transferred)
             is FileTaskFinish -> JSONObject().put("type", "file_task_finish").put("task_id", taskId)
             is FileTaskFailed -> JSONObject().put("type", "file_task_failed")
                 .put("task_id", taskId).put("error", error).put("reporter", reporter)
@@ -274,9 +270,6 @@ sealed class Msg {
                     "file_task_add" -> FileTaskAdd(TransferTask.fromJson(o.getJSONObject("task")))
                     "file_task_queued" -> FileTaskQueued(o.getString("task_id"))
                     "file_task_started" -> FileTaskStarted(o.getString("task_id"))
-                    "file_task_progress" -> FileTaskProgress(
-                        o.getString("task_id"), o.optInt("progress"), o.optLong("transferred"),
-                    )
                     "file_task_finish" -> FileTaskFinish(o.getString("task_id"))
                     "file_task_failed" -> FileTaskFailed(
                         o.getString("task_id"), o.optString("error"), o.getString("reporter"),

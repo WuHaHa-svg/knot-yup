@@ -15,10 +15,10 @@
 | 范围 | 下载 + 供种两类（同一次传输是一条任务，含下载方与供种方） |
 | 持久化 | **不持久化**，随群重建；群主在线期间一直维护 |
 | 生命周期 | 任务**保留到群解散**（完成/失败也留着，不自动移除） |
-| 上报职责 | **任务诞生**由下载方报（add）；**正常状态**（queuing/started/progress/done）由**供种方**报；**失败由双方各自上报**（任一方掉线，另一方仍能把失败送达） |
-| 进度上报 | **节流（TODO）**：设计仅整数百分比变化时上报；当前每块上报（约 160 条/10MB） |
+| 上报职责 | **传输功能独立于群，群只同步记录**：任务诞生由下载方报（add），状态（queued/started/done）由供种方报，失败由双方各自上报；**进度不上报** |
+| 进度 | **不走 WS、不进记录**：只有当事人（上传/下载双方）本地知道——本地 UI 显示进度、Android 两端系统通知显示进度；其他群成员只看记录状态 |
 | UI | **桌面新增第三个 tab「传输中心」**（与剪切板/文件并列）；**安卓在文件 tab 的文件夹列表下方**加「传输中心」段（标题+副标题，与群信息 tab 同款一起滚动） |
-| 操作 | 已支持取消：**群内任一成员**可取消 `queuing`/`transferring` 的任务，见 [§10 取消传输](#10-取消传输) |
+| 操作 | 取消：**仅当事人**（供种方/下载方）可取消 `queuing`/`transferring` 的任务，其他成员只能看记录；见 [§10 取消传输](#10-取消传输) |
 
 ## 2. 核心概念：一次传输 = 一条任务
 
@@ -60,10 +60,10 @@ TransferTask {
 - **快照语义**：`name/size/mime` 是发起时的文件元数据副本。文件后来被删或改名，历史任务记录不变。
 - **状态四态**：
   - `queuing`（排队中）：下载方已发 P2P 请求，但供种方正忙（`Semaphore(1)` 闸门被别的下载占用），等不到 `ok` 帧。**由供种方上报**（第一手信息：它精确知道谁在排队、排第几）。
-  - `transferring`（传输中）：供种方发出 `ok` 帧、开始发送块；进度 0→100，**由供种方随发送进度上报**。
+  - `transferring`（传输中）：供种方发出 `ok` 帧、开始发送块；进度 0→100 **只在当事人本地显示**（UI/通知），不上报群、不进记录。
   - `done`（完成）：供种方发完最后一块、收到下载方 `done` 控制帧，**由供种方上报**。
   - `failed`（失败）：P2P 断线、HASH_MISMATCH、超时等，**由下载方与供种方双方各自上报**——任一方掉线，另一方仍在线即可把失败送达群主。
-  - `cancelled`（已取消，终态）：群内任一成员主动取消，详见 §10。记录 `canceller_id`/`canceller_name`。
+  - `cancelled`（已取消，终态）：仅当事人主动取消，详见 §10。记录 `canceller_id`/`canceller_name`。
 - **五态流转**：`queuing → transferring → done|failed`；也可能 `queuing → failed` / `transferring → failed`；`queuing|transferring → cancelled`（任一成员取消）。终态 `done/failed/cancelled` 之间不再流转（群主终态锁定，先到为准）。
 - **上报方分工**：任务诞生（add）由下载方发起；正常状态由供种方驱动；失败双方都报、群主按 task_id 幂等覆盖（先到为准，后到同状态无害）。
 - **无 status 字段污染 SharedFile**：任务与文件清单彻底解耦，撤销 status 的决定保持不变。
@@ -79,10 +79,9 @@ TransferTask {
 | `file_task_add` | 下载方 → 群主 | `{task: TransferTask}` | 任务诞生：下载方生成 task_id、写全字段，status=queuing |
 | `file_task_queued` | 供种方 → 群主 | `{task_id}` | 供种方确认收到请求、发现闸门被占，状态=queuing |
 | `file_task_started` | 供种方 → 群主 | `{task_id}` | 供种方拿到闸门、发出 `ok` 帧，状态 queuing→transferring |
-| `file_task_progress` | 供种方 → 群主 | `{task_id, progress, transferred}` | 供种方随块发送节流上报进度 |
 | `file_task_finish` | 供种方 → 群主 | `{task_id}` | 供种方发完最后一块并收到下载方 `done` 帧，状态=done |
 | `file_task_failed` | **下载方或供种方 → 群主** | `{task_id, error, reporter}` | 失败：**双方各自上报**，任一方掉线另一方仍可送达；群主按 task_id 幂等覆盖 |
-| `file_task_cancel` | **群内任一成员 → 群主** | `{task_id, canceller, canceller_name}` | 取消任务（§10 实现时新增）：任意成员可取消 queuing/transferring 的任务；群主置 cancelled + 广播 |
+| `file_task_cancel` | **当事人 → 群主** | `{task_id, canceller, canceller_name}` | 取消任务：仅供种方/下载方可取消 queuing/transferring 的任务；群主校验当事人身份后置 cancelled + 广播 |
 | `file_tasks` | 群主 → 全群 | `{tasks: [TransferTask…]}` | 群主广播**全量任务数组**快照 |
 
 - `reporter` = 上报方 device id（`seeder_id` 或 `downloader_id`），仅用于排障展示；群主不因 reporter 不同拒绝覆盖。

@@ -76,6 +76,20 @@ object AppState {
     private val _transferTasks = MutableStateFlow<List<TransferTask>>(emptyList())
     val transferTasks: StateFlow<List<TransferTask>> = _transferTasks
 
+    /**
+     * 当事人本地进度（taskId → 百分比）。进度只当事人知道，不进群记录、不走 WS。
+     * 供种/下载双方本地填；UI 只对有本地进度的任务显示进度条，其他成员只显示记录。
+     */
+    private val _localProgress = MutableStateFlow<Map<String, Int>>(emptyMap())
+    val localProgress: StateFlow<Map<String, Int>> = _localProgress
+    private fun setLocalProgress(taskId: String, percent: Int) {
+        if (taskId.isBlank()) return
+        _localProgress.value = _localProgress.value + (taskId to percent.coerceIn(0, 100))
+    }
+    private fun clearLocalProgress(taskId: String) {
+        _localProgress.value = _localProgress.value - taskId
+    }
+
     /** 触摸板正在控制的桌面设备 id（null=未控制）。提升到全局以便 MainActivity 的返回拦截感知。 */
     private val _touchpadControllingId = MutableStateFlow<String?>(null)
     val touchpadControllingId: StateFlow<String?> = _touchpadControllingId
@@ -186,21 +200,37 @@ object AppState {
 
     fun isOwner(): Boolean = _session.value.role == "owner"
 
-    /** 供种端任务事件 → 群主（本地）或 ws 上报（成员）。 */
+    /** 供种端任务事件：状态走群主(本地或WS)，进度只本地(通知栏)，不上报WS。 */
     private fun reportSeederEvent(ev: TaskEvent) {
-        if (isOwner()) {
-            server?.localTaskEvent(ev)
-            return
-        }
         when (ev) {
-            is TaskEvent.Queued -> client.sendTaskQueued(ev.taskId)
-            is TaskEvent.Started -> client.sendTaskStarted(ev.taskId)
             is TaskEvent.Progress -> {
                 val p = if (ev.total == 0L) 0 else (ev.transferred * 100 / ev.total).toInt().coerceAtMost(100)
-                client.sendTaskProgress(ev.taskId, p, ev.transferred)
+                setLocalProgress(ev.taskId, p)
+                // 上传通知（镜像下载通知）：文件名从记录查
+                val name = _transferTasks.value.firstOrNull { it.taskId == ev.taskId }?.name.orEmpty()
+                appContext?.let {
+                    com.knotyup.android.service.UploadProgressNotification.update(it, name, ev.transferred, ev.total)
+                }
             }
-            is TaskEvent.Done -> client.sendTaskFinish(ev.taskId)
-            is TaskEvent.Failed -> client.sendTaskFailed(ev.taskId, ev.error)
+            is TaskEvent.Done -> {
+                clearLocalProgress(ev.taskId)
+                appContext?.let { com.knotyup.android.service.UploadProgressNotification.cancel(it) }
+                if (isOwner()) server?.localTaskEvent(ev) else client.sendTaskFinish(ev.taskId)
+            }
+            is TaskEvent.Failed -> {
+                clearLocalProgress(ev.taskId)
+                appContext?.let { com.knotyup.android.service.UploadProgressNotification.cancel(it) }
+                if (isOwner()) server?.localTaskEvent(ev) else client.sendTaskFailed(ev.taskId, ev.error)
+            }
+            is TaskEvent.Queued -> {
+                if (isOwner()) server?.localTaskEvent(ev) else client.sendTaskQueued(ev.taskId)
+            }
+            is TaskEvent.Started -> {
+                if (isOwner()) server?.localTaskEvent(ev) else client.sendTaskStarted(ev.taskId)
+                // 上传通知：开始时常驻显示
+                val name = _transferTasks.value.firstOrNull { it.taskId == ev.taskId }?.name.orEmpty()
+                appContext?.let { com.knotyup.android.service.UploadProgressNotification.show(it, name) }
+            }
         }
     }
 
@@ -382,6 +412,9 @@ object AppState {
                         if (p2pFile.isDownloading(t.taskId)) p2pFile.cancelDownload(t.taskId)
                         // 本机供种该任务时同样中止（第三方取消的权威兜底）
                         p2pFile.cancelSeed(t.taskId)
+                        // 清本地进度与上传通知（对方取消时本机也要收尾）
+                        clearLocalProgress(t.taskId)
+                        appContext?.let { com.knotyup.android.service.UploadProgressNotification.cancel(it) }
                     }
                 }
             }
@@ -572,10 +605,10 @@ object AppState {
             cr.openAssetFileDescriptor(uri, "r")?.use { it.length } ?: 0L
         } catch (_: Exception) { 0L }
         val mime = cr.getType(uri) ?: "application/octet-stream"
-        val sha = cr.openInputStream(uri)?.use { p2pFile.sha256Stream(it) } ?: error("无法读取文件")
+        // sha256 不在登记时算（大文件要读完整遍，阻塞列表同步）；留空，供种时现场算（见 P2pFileService.serveOne）
         val file = SharedFile(
             fileId = java.util.UUID.randomUUID().toString(),
-            name = name, size = size, sha256 = sha, mime = mime,
+            name = name, size = size, sha256 = "", mime = mime,
             addedAt = System.currentTimeMillis(),
         )
         fileIndex.add(com.knotyup.android.file.LocalFile(file, uri.toString()))
@@ -650,6 +683,8 @@ object AppState {
             try {
                 p2pFile.download(seedAddr, seedId, file.fileId, out,
                     onProgress = { received, total ->
+                        val p = if (total > 0) (received * 100 / total).toInt().coerceAtMost(100) else 0
+                        setLocalProgress(taskId, p)
                         com.knotyup.android.service.DownloadProgressNotification.update(ctx, file.name, received, total)
                     },
                     taskId = taskId,
@@ -670,6 +705,7 @@ object AppState {
             }
             throw e
         } finally {
+            clearLocalProgress(taskId)
             com.knotyup.android.service.DownloadProgressNotification.cancel(ctx)
         }
         // 下载即终点：不再登记/广播，文件仅落盘到 Downloads/knotShare
@@ -678,11 +714,13 @@ object AppState {
 
     /** 取消传输：群内任一成员可取消 queuing/transferring 的任务。 */
     fun cancelTask(taskId: String) {
+        clearLocalProgress(taskId)
+        appContext?.let { com.knotyup.android.service.UploadProgressNotification.cancel(it) }
         // 本机正在下载该任务 → 立即 abort（关闭 socket，阻塞读退出并清理 MediaStore）
         p2pFile.cancelDownload(taskId)
         // 本机供种该任务 → 立即中止写块
         p2pFile.cancelSeed(taskId)
-        // 上报群主：群主置 cancelled + 广播全量
+        // 上报群主：群主置 cancelled + 广播全量（当事人校验在群主端）
         if (isOwner()) server?.localTaskCancel(taskId, device.id, device.name)
         else client.sendTaskCancel(taskId)
         // 本机主动取消成功：轻提示 + 文件名副标题（第三方取消走快照，不弹）

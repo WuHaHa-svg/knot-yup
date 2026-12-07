@@ -155,7 +155,7 @@ pub fn run() {
                 use tauri::async_runtime::block_on;
                 block_on(shared.files.set_task_sink(task_tx));
             }
-            tauri::async_runtime::spawn(bridge::forward_task_events(shared.clone(), task_rx));
+            tauri::async_runtime::spawn(bridge::forward_task_events(handle.clone(), shared.clone(), task_rx));
 
             tauri::async_runtime::spawn(bridge::forward_core_events(
                 handle.clone(),

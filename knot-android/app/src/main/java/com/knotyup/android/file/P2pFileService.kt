@@ -30,6 +30,7 @@ private const val TAG = "KnotFile"
 /** 本机主动取消下载时抛出，上层据此抑制 Failed 上报（群主已置 cancelled）。 */
 class DownloadCancelledException : java.io.IOException("download cancelled by user")
 
+
 /** HMAC-SHA256(pin, msg) 的 hex（与 knot-core file.rs auth_token 一致）。 */
 private fun authToken(pin: String, msg: String): String {
     val mac = Mac.getInstance("HmacSHA256")
@@ -147,8 +148,8 @@ class P2pFileService(
             val path = index.pathOf(srcFileId) ?: reject("NOT_FOUND")
             // 清单里 path 可能是 content://（SAF）或普通文件路径，统一走 InputStream
             val size = sourceSize(path) ?: reject("NOT_FOUND")
-            val sha = openSource(path)?.use { sha256Stream(it) } ?: reject("NOT_FOUND")
-            val ok = JSONObject().put("ok", true).put("size", size).put("sha256", sha)
+            // 不计算整文件 sha256：局域网可信 + TCP + AES-GCM 块认证已足够；8G 文件算 sha 会拖到超时
+            val ok = JSONObject().put("ok", true).put("size", size).put("sha256", "")
                 .toString().toByteArray()
             output.writeInt(ok.size); output.write(ok); output.flush()
 
@@ -197,7 +198,7 @@ class P2pFileService(
     }
 
     /**
-     * 从供种者下载文件，逐块解密写入 sink，校验 sha256。
+     * 从供种者下载文件，逐块解密写入 sink（TCP + AES-GCM 块认证保证完整，不做整文件 sha 校验）。
      * sink 由上层实现（桌面写文件 / Android 写 MediaStore）。
      */
     suspend fun download(
@@ -233,9 +234,7 @@ class P2pFileService(
                 throw IllegalStateException("供种者拒绝: ${resp.optString("error")}")
             }
             val size = resp.getLong("size")
-            val expectSha = resp.getString("sha256")
             val cipher = KnotCipher(pin)
-            val digest = MessageDigest.getInstance("SHA-256")
             var received = 0L
             var idx = 0
             while (received < size) {
@@ -252,21 +251,15 @@ class P2pFileService(
                 val enc = ByteArray(encLen).also { input.readFully(it) }
                 val plain = cipher.decryptChunk(enc) ?: throw IllegalStateException("解密块失败 idx=$blockIdx")
                 sink.write(plain)
-                digest.update(plain)
                 received += plain.size
                 // 纯流式：不再逐块回 ACK
                 onProgress?.invoke(received, size)
             }
             sink.flush()
-            val gotSha = digest.digest().joinToString("") { "%02x".format(it) }
-            if (gotSha != expectSha) {
-                val err = JSONObject().put("error", "HASH_MISMATCH").toString().toByteArray()
-                output.writeInt(err.size); output.write(err); output.flush()
-                throw IllegalStateException("sha256 校验失败")
-            }
+            // 不做整文件 sha256 校验（局域网可信 + TCP + AES-GCM 块认证已足够）
             val done = JSONObject().put("done", true).toString().toByteArray()
             output.writeInt(done.size); output.write(done); output.flush()
-            P2pDownloadResult(size, gotSha)
+            P2pDownloadResult(size, "")
         }
         } catch (e: DownloadCancelledException) {
             throw e

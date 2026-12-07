@@ -134,15 +134,6 @@ class KnotGroupServer(
                 }
                 broadcastTasks()
             }
-            is Msg.FileTaskProgress -> {
-                applyTask(inner.taskId) { t ->
-                    if (t.status == TaskStatus.TRANSFERRING && inner.progress >= t.progress) t.copy(
-                        progress = inner.progress.coerceAtMost(100), transferred = inner.transferred,
-                        updatedAt = System.currentTimeMillis(),
-                    ) else t
-                }
-                broadcastTasks()
-            }
             is Msg.FileTaskFinish -> {
                 applyTask(inner.taskId) { t ->
                     if (t.status == TaskStatus.TRANSFERRING) t.copy(
@@ -161,9 +152,10 @@ class KnotGroupServer(
                 broadcastTasks()
             }
             is Msg.FileTaskCancel -> {
-                // 仅 queuing/transferring 可取消；终态幂等忽略
+                // 仅当事人（供种者/下载者）可取消；其他成员只能看记录。终态幂等忽略
                 applyTask(inner.taskId) { t ->
-                    if (t.status == TaskStatus.QUEUING || t.status == TaskStatus.TRANSFERRING) t.copy(
+                    val isParty = inner.cancellerId == t.seederId || inner.cancellerId == t.downloaderId
+                    if (isParty && (t.status == TaskStatus.QUEUING || t.status == TaskStatus.TRANSFERRING)) t.copy(
                         status = TaskStatus.CANCELLED,
                         cancellerId = inner.cancellerId, cancellerName = inner.cancellerName,
                         updatedAt = System.currentTimeMillis(),
@@ -225,12 +217,8 @@ class KnotGroupServer(
             is TaskEvent.Started -> applyTask(ev.taskId) { t ->
                 if (t.status == TaskStatus.QUEUING) t.copy(status = TaskStatus.TRANSFERRING, updatedAt = System.currentTimeMillis()) else t
             }
-            is TaskEvent.Progress -> applyTask(ev.taskId) { t ->
-                if (t.status == TaskStatus.TRANSFERRING) {
-                    val p = if (ev.total == 0L) 0 else (ev.transferred * 100 / ev.total).toInt().coerceAtMost(100)
-                    if (p >= t.progress) t.copy(progress = p, transferred = ev.transferred, updatedAt = System.currentTimeMillis()) else t
-                } else t
-            }
+            // 进度不上报、不入传输记录：只有当事人本地知道（本地UI/通知栏）
+            is TaskEvent.Progress -> {}
             is TaskEvent.Done -> applyTask(ev.taskId) { t ->
                 if (t.status == TaskStatus.TRANSFERRING) t.copy(status = TaskStatus.DONE, progress = 100, updatedAt = System.currentTimeMillis()) else t
             }

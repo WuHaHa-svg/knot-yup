@@ -235,8 +235,6 @@ pub enum Message {
     FileTaskQueued { task_id: String },
     /// 传输中心③：供种方拿到闸门开始发送（供种方 → 群主）
     FileTaskStarted { task_id: String },
-    /// 传输中心④：供种方节流进度（供种方 → 群主）
-    FileTaskProgress { task_id: String, progress: u32, transferred: u64 },
     /// 传输中心⑤：供种方完成（供种方 → 群主）
     FileTaskFinish { task_id: String },
     /// 传输中心⑥：失败（下载方或供种方 → 群主；双方都报，幂等）
@@ -326,7 +324,6 @@ mod tests {
             (Message::FileTaskAdd { task: task.clone() }, "file_task_add"),
             (Message::FileTaskQueued { task_id: "t".into() }, "file_task_queued"),
             (Message::FileTaskStarted { task_id: "t".into() }, "file_task_started"),
-            (Message::FileTaskProgress { task_id: "t".into(), progress: 1, transferred: 1 }, "file_task_progress"),
             (Message::FileTaskFinish { task_id: "t".into() }, "file_task_finish"),
             (Message::FileTaskFailed { task_id: "t".into(), error: "e".into(), reporter: "r".into() }, "file_task_failed"),
             (Message::FileTaskCancel { task_id: "t".into(), canceller_id: "c".into(), canceller_name: "Carol".into() }, "file_task_cancel"),
