@@ -6,10 +6,13 @@ use std::time::Duration;
 // ── v2 协议常量（双端必须一致，Android 侧见 Discovery.kt / GroupClient.kt）──
 
 /// 成员心跳间隔
-pub const HEARTBEAT_MS: u64 = 30_000;/// 单次心跳回执超时（超时即判群主失联）
-pub const PONG_TIMEOUT_MS: u64 = 3_000;
-/// 群主看门狗：连接无入站消息超过此时长即断开（心跳 + 超时 + 余量）
-pub const WATCHDOG_MS: u64 = 35_000;
+pub const HEARTBEAT_MS: u64 = 30_000;
+/// 单次心跳回执超时（单次超时不判失联，需连续 MISS_LIMIT 次）
+pub const PONG_TIMEOUT_MS: u64 = 8_000;
+/// 连续心跳失败次数上限：达到才判失联（容忍后台调度抖动）
+pub const HEARTBEAT_MISS_LIMIT: u32 = 3;
+/// 群主看门狗：连接无入站消息超过此时长即断开（3次心跳 * 30s + 余量）
+pub const WATCHDOG_MS: u64 = 100_000;
 /// 转让：offer 后等待 ready 的超时
 pub const TRANSFER_TIMEOUT_MS: u64 = 5_000;
 /// 解散：成员收到 dissolve 后延迟退出（给 UI 缓冲）

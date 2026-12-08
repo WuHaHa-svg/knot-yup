@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -39,6 +40,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Brush
@@ -46,6 +48,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -80,6 +85,16 @@ internal fun OnboardingScreen(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    // 记录最近一次 App 进入后台（onPause）的时间，用于判断「去设置」是否真的打开了系统页
+    var lastPauseAt by remember { mutableStateOf(0L) }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    androidx.compose.runtime.DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_PAUSE) lastPauseAt = System.currentTimeMillis()
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     // ── 状态检查（与旧版一致）──
     var lanOk by remember { mutableStateOf(Discovery.localIpAddress() != null) }
@@ -141,17 +156,17 @@ internal fun OnboardingScreen(
                 .clipToBounds() // 裁掉相邻页溢出的按钮/内容
         ) {
             listOf(
-                @Composable { OnboardPage(index = 0, pos = pagePos,
+                @Composable { OnboardPage(index = 0, pos = pagePos, showPrev = false,
                     title = t("ob_p0_title"), desc = t("ob_p0_desc"),
                     screen = { SceneWelcome(t) },
                     actionLabel = t("ob_next"), primaryAction = false,
                     onAction = { unlockNext() }) },
-                @Composable { OnboardPage(index = 1, pos = pagePos,
+                @Composable { OnboardPage(index = 1, pos = pagePos, showPrev = page > 0, prevLabel = t("ob_prev"), onPrev = { goTo(page - 1) },
                     title = t("ob_lan"), desc = if (lanOk) t("ob_lan_ok") else t("ob_lan_hint"),
                     screen = { SceneLan(lanOk, t) },
                     actionLabel = t("ob_next"), primaryAction = false,
                     onAction = { unlockNext() }) },
-                @Composable { OnboardPage(index = 2, pos = pagePos,
+                @Composable { OnboardPage(index = 2, pos = pagePos, showPrev = page > 0, prevLabel = t("ob_prev"), onPrev = { goTo(page - 1) },
                     title = t("ob_notif"), desc = t("ob_p_notif_desc"),
                     screen = { SceneNotification(t) },
                     actionLabel = when {
@@ -167,7 +182,7 @@ internal fun OnboardingScreen(
                             else -> notifLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS)
                         }
                     }) },
-                @Composable { OnboardPage(index = 3, pos = pagePos,
+                @Composable { OnboardPage(index = 3, pos = pagePos, showPrev = page > 0, prevLabel = t("ob_prev"), onPrev = { goTo(page - 1) },
                     title = t("ob_nearby"), desc = t("ob_p_nearby_desc"),
                     screen = { SceneNearby(t) },
                     actionLabel = when {
@@ -183,17 +198,29 @@ internal fun OnboardingScreen(
                             else -> nearbyLauncher.launch(android.Manifest.permission.NEARBY_WIFI_DEVICES)
                         }
                     }) },
-                @Composable { OnboardPage(index = 4, pos = pagePos,
+                @Composable { OnboardPage(index = 4, pos = pagePos, showPrev = page > 0, prevLabel = t("ob_prev"), onPrev = { goTo(page - 1) },
                     title = t("ob_battery"), desc = t("ob_battery_desc"),
                     screen = { SceneBattery(t) },
-                    actionLabel = t("ob_battery_go"), primaryAction = true,
-                    secondaryLabel = t("ob_next"), onSecondary = { unlockNext() },
+                    actionLabel = t("ob_next"), primaryAction = false,
+                    onAction = { unlockNext() },
                     extra = {
+                        // 两项引导：允许后台高耗电 / 允许自启动
+                        BatterySettingItem(t("ob_highusage"), t("ob_highusage_desc"), t("ob_battery_go")) {
+                            launchWithFallback(context, scope, { lastPauseAt }) { ctx ->
+                                com.knotyup.android.util.BatteryOptimizationGuide.openHighUsage(ctx)
+                            }
+                        }
+                        Spacer(Modifier.height(8.dp))
+                        BatterySettingItem(t("ob_autostart"), t("ob_autostart_desc"), t("ob_battery_go")) {
+                            launchWithFallback(context, scope, { lastPauseAt }) { ctx ->
+                                com.knotyup.android.util.BatteryOptimizationGuide.openAutoStart(ctx)
+                            }
+                        }
+                        Spacer(Modifier.height(6.dp))
                         Text(t("ob_battery_hint"), fontSize = 10.sp, lineHeight = 14.sp,
                             color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    },
-                    onAction = { openBatterySettings(context) }) },
-                @Composable { OnboardPage(index = 5, pos = pagePos,
+                    }) },
+                @Composable { OnboardPage(index = 5, pos = pagePos, showPrev = page > 0, prevLabel = t("ob_prev"), onPrev = { goTo(page - 1) },
                     title = t("ob_p4_title"), desc = t("ob_p4_desc"),
                     screen = { SceneReady(t) },
                     actionLabel = t("ob_start"),
@@ -290,6 +317,9 @@ private fun OnboardPage(
     primaryAction: Boolean,
     secondaryLabel: String? = null,
     onSecondary: () -> Unit = {},
+    showPrev: Boolean = false,
+    prevLabel: String = "",
+    onPrev: () -> Unit = {},
     extra: @Composable () -> Unit = {},
     onAction: () -> Unit,
 ) {
@@ -324,20 +354,28 @@ private fun OnboardPage(
         Spacer(Modifier.height(12.dp))
         extra()
         Spacer(Modifier.height(10.dp))
-        if (primaryAction) {
-            // 授权按钮：实心 primary 强调
-            Button(
-                onClick = onAction,
-                shape = RoundedCornerShape(14.dp),
-                modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp),
-            ) { Text(actionLabel, fontWeight = FontWeight.SemiBold) }
-        } else {
-            // 其余按钮（继续/去设置/开始）：纯文字风格
-            TextButton(
-                onClick = onAction,
-                shape = RoundedCornerShape(14.dp),
-                modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp),
-            ) { Text(actionLabel, fontWeight = FontWeight.SemiBold) }
+        // 主按钮全宽居中 + 上一步绝对定位左侧（同一竖直位置，不挤占主按钮）
+        Box(Modifier.fillMaxWidth()) {
+            if (primaryAction) {
+                Button(
+                    onClick = onAction,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp).align(Alignment.Center),
+                ) { Text(actionLabel, fontWeight = FontWeight.SemiBold) }
+            } else {
+                TextButton(
+                    onClick = onAction,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp).align(Alignment.Center),
+                ) { Text(actionLabel, fontWeight = FontWeight.SemiBold) }
+            }
+            if (showPrev) {
+                TextButton(
+                    onClick = onPrev,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.align(Alignment.CenterStart),
+                ) { Text(prevLabel, fontWeight = FontWeight.SemiBold, fontSize = 12.sp) }
+            }
         }
         // 次按钮（如后台保活页的「继续」）：纯文字，始终可点
         if (secondaryLabel != null) {
@@ -372,24 +410,49 @@ private fun openAppSettings(context: android.content.Context) {
     }
 }
 
-/** 打开系统「忽略电池优化」设置：标准 Intent，失败兜底到应用详情页（国产 ROM 也可能落到这里）。 */
-private fun openBatterySettings(context: android.content.Context) {
-    try {
-        context.startActivity(
-            Intent(
-                android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
-                Uri.parse("package:${context.packageName}"),
-            )
-        )
-    } catch (_: Exception) {
-        try {
-            context.startActivity(
-                Intent(
-                    android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                    Uri.fromParts("package", context.packageName, null),
-                )
-            )
-        } catch (_: Exception) {
+/**
+ * 跳转系统设置页，并在 1.5s 后检测是否真的打开了系统页（App 是否 onPause）。
+ * 若没打开（Flyme 上标准 Intent 假成功），兜底跳应用详情页。
+ */
+private fun launchWithFallback(
+    context: android.content.Context,
+    scope: kotlinx.coroutines.CoroutineScope,
+    lastPauseAt: () -> Long,
+    launch: (android.content.Context) -> Boolean,
+) {
+    val before = System.currentTimeMillis()
+    val started = launch(context)
+    if (!started) {
+        openAppSettings(context)
+        return
+    }
+    scope.launch {
+        kotlinx.coroutines.delay(1_500)
+        // 期间 App 若进入过后台（onPause 时间 > 发起时间），说明系统页真打开了；否则兜底
+        if (lastPauseAt() <= before) openAppSettings(context)
+    }
+}
+
+/** 后台保活引导项：标题 + 描述 + 右侧「去设置」按钮。 */
+@Composable
+private fun BatterySettingItem(title: String, desc: String, goLabel: String, onGo: () -> Unit) {
+    val accent = MaterialTheme.colorScheme.primary
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(title, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+            Spacer(Modifier.height(2.dp))
+            Text(desc, fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Spacer(Modifier.width(8.dp))
+        TextButton(onClick = onGo, shape = RoundedCornerShape(10.dp)) {
+            Text(goLabel, color = accent, fontWeight = FontWeight.SemiBold, fontSize = 11.sp)
         }
     }
 }

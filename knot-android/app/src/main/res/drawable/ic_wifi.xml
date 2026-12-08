@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp" android:height="24dp"
+    android:viewportWidth="24" android:viewportHeight="24">
+    <!-- WiFi 三段弧 + 底部圆点（实心风格） -->
+    <path
+        android:fillColor="#FF000000"
+        android:pathData="M12,21.5l3.2,-4.2c-0.9,-0.7 -2,-1.1 -3.2,-1.1s-2.3,0.4 -3.2,1.1z" />
+    <path
+        android:strokeColor="#FF000000" android:strokeWidth="2.1" android:strokeLineCap="round" android:fillColor="#00000000"
+        android:pathData="M8.5,14.8a5.2,5.2 0 0 1 7,0" />
+    <path
+        android:strokeColor="#FF000000" android:strokeWidth="2.1" android:strokeLineCap="round" android:fillColor="#00000000"
+        android:pathData="M5.5,11.5a9.5,9.5 0 0 1 13,0" />
+    <path
+        android:strokeColor="#FF000000" android:strokeWidth="2.1" android:strokeLineCap="round" android:fillColor="#00000000"
+        android:pathData="M2.8,8.3a13.5,13.5 0 0 1 18.4,0" />
+</vector>

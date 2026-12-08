@@ -39,7 +39,11 @@ sealed class GroupEvent {
 
 /** 群客户端 v2：连接群主 WebSocket，自动处理加密封装/解封、心跳（30s/单次 3s 失联）、回声去重。 */
 class GroupClient(
-    private val client: OkHttpClient = OkHttpClient(),
+    // 协议层保活：20s 一次 WebSocket PING，防 NAT/路由器空闲超时静默掐断。
+    // 与应用层 30s Ping/Pong 独立，两者互补（应用层负责成员表同步，协议层负责连接存活）。
+    private val client: OkHttpClient = OkHttpClient.Builder()
+        .pingInterval(20, java.util.concurrent.TimeUnit.SECONDS)
+        .build(),
 ) {
     private var ws: WebSocket? = null
     private var cipher: KnotCipher? = null
@@ -136,9 +140,11 @@ class GroupClient(
         })
         ws = socket
 
-        // 心跳：每 30s 发一次 Ping；3s 内未收到对应 seq 的 Pong —— 单次即判群主失联 → 断开触发承接
+        // 心跳：每 30s 发一次 Ping；单次超时不判失联，连续 MISS_LIMIT 次失败才断。
+        // 后台 CPU 调度抖动会让 Pong 延迟，单次即断会频繁误杀连接。
         launch {
-            android.util.Log.i("KnotYup", "心跳任务启动（30s 间隔 / 3s 超时 / 单次失联）")
+            android.util.Log.i("KnotYup", "心跳任务启动（${Proto.HEARTBEAT_MS/1000}s 间隔 / ${Proto.PONG_TIMEOUT_MS/1000}s 超时 / 连续${Proto.HEARTBEAT_MISS_LIMIT}次失联）")
+            var missCount = 0
             while (true) {
                 delay(Proto.HEARTBEAT_MS)
                 val seq = pingSeq.incrementAndGet()
@@ -150,10 +156,17 @@ class GroupClient(
                     if (lastPongSeq.get() >= seq) { acked = true; break }
                     delay(300)
                 }
-                if (!acked) {
-                    android.util.Log.w("KnotYup", "ping#$seq 3s 未回执 → 判定群主失联")
-                    socket.cancel() // 触发 onFailure → 承接流程
-                    break
+                if (acked) {
+                    if (missCount > 0) android.util.Log.i("KnotYup", "ping#$seq 恢复回执，失败计数归零")
+                    missCount = 0
+                } else {
+                    missCount++
+                    android.util.Log.w("KnotYup", "ping#$seq ${Proto.PONG_TIMEOUT_MS/1000}s 未回执（连续失败 $missCount/${Proto.HEARTBEAT_MISS_LIMIT}）")
+                    if (missCount >= Proto.HEARTBEAT_MISS_LIMIT) {
+                        android.util.Log.w("KnotYup", "连续${missCount}次心跳失败 → 判定群主失联")
+                        socket.cancel() // 触发 onFailure → 承接流程
+                        break
+                    }
                 }
             }
         }

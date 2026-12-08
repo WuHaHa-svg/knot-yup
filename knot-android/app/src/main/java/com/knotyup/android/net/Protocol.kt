@@ -14,8 +14,9 @@ import javax.crypto.spec.SecretKeySpec
 /** v2 协议常量（与 knot-core protocol.rs 一致） */
 object Proto {
     const val HEARTBEAT_MS = 30_000L
-    const val PONG_TIMEOUT_MS = 3_000L
-    const val WATCHDOG_MS = 35_000L
+    const val PONG_TIMEOUT_MS = 8_000L
+    const val HEARTBEAT_MISS_LIMIT = 3
+    const val WATCHDOG_MS = 100_000L
     const val TRANSFER_TIMEOUT_MS = 5_000L
     const val DISSOLVE_EXIT_MS = 800L
     /** 文件分块大小 4MiB，与 knot-core FILE_CHUNK_SIZE 一致 */

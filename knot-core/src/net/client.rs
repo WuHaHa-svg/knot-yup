@@ -193,6 +193,7 @@ impl GroupClient {
             let hb_tx = hb_shutdown_tx;
             tokio::spawn(async move {
                 let mut seq: u64 = 0;
+                let mut miss_count: u32 = 0; // 连续失败计数：单次超时不判失联
                 loop {
                     tokio::time::sleep(protocol::heartbeat_interval()).await;
                     // 读循环已退出（被踢/关闭/出错）：心跳随之静默结束，不误报失联
@@ -223,11 +224,19 @@ impl GroupClient {
                         tokio::time::sleep(Duration::from_millis(300)).await;
                     }
                     if acked {
+                        if miss_count > 0 {
+                            tracing::info!(target: "ws/client", "ping#{seq} 恢复回执，失败计数归零");
+                        }
+                        miss_count = 0;
                         continue;
                     }
-                    tracing::warn!(target: "ws/client", "ping#{seq} 3s 未回执 → 判定群主失联");
-                    hb_tx.send(()).await.ok();
-                    return;
+                    miss_count += 1;
+                    tracing::warn!(target: "ws/client", "ping#{seq} 未回执（连续失败 {miss_count}/{}）", protocol::HEARTBEAT_MISS_LIMIT);
+                    if miss_count >= protocol::HEARTBEAT_MISS_LIMIT {
+                        tracing::warn!(target: "ws/client", "连续{miss_count}次心跳失败 → 判定群主失联");
+                        hb_tx.send(()).await.ok();
+                        return;
+                    }
                 }
             });
         }

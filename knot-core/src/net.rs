@@ -53,7 +53,7 @@ pub(crate) type MemberMap = Arc<RwLock<BTreeMap<String, (DeviceInfo, Tx)>>>;
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::protocol::{device_id, HEARTBEAT_MS, PONG_TIMEOUT_MS, TRANSFER_TIMEOUT_MS, WATCHDOG_MS};
+    use crate::protocol::{device_id, HEARTBEAT_MS, HEARTBEAT_MISS_LIMIT, PONG_TIMEOUT_MS, TRANSFER_TIMEOUT_MS, WATCHDOG_MS};
     use std::time::Duration;
 
     fn dev(name: &str, addr: Option<String>) -> DeviceInfo {
@@ -77,8 +77,9 @@ mod tests {
     #[test]
     fn heartbeat_params() {
         assert_eq!(HEARTBEAT_MS, 30_000);
-        assert_eq!(PONG_TIMEOUT_MS, 3_000);
-        assert_eq!(WATCHDOG_MS, 35_000);
+        assert_eq!(PONG_TIMEOUT_MS, 8_000);
+        assert_eq!(HEARTBEAT_MISS_LIMIT, 3);
+        assert_eq!(WATCHDOG_MS, 100_000);
         assert_eq!(TRANSFER_TIMEOUT_MS, 5_000);
     }
 

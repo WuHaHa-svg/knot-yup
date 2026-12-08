@@ -51,6 +51,7 @@ import com.knotyup.android.ui.screens.OnboardingScreen
 import com.knotyup.android.ui.screens.ScannerScreen
 import com.knotyup.android.ui.screens.SplashScreen
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 /**
@@ -204,6 +205,17 @@ private fun App(
     LaunchedEffect(session.joined) {
         if (session.joined) {
             com.knotyup.android.service.KnotForegroundService.start(context, t("sync_notif"))
+            // 每 10s 更新通知内容（在线人数 + 时间）：让 FGS 保持活动状态，
+            // 对抗 Flyme「FGS not-working → freeze UID」冻结 ws。
+            while (isActive) {
+                kotlinx.coroutines.delay(10_000)
+                if (!AppState.session.value.joined) break
+                val n = AppState.session.value.members.size
+                val time = java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault()).format(java.util.Date())
+                com.knotyup.android.service.KnotForegroundService.update(
+                    context, "${t("sync_notif")} · $n 台设备 · $time"
+                )
+            }
         } else {
             com.knotyup.android.service.KnotForegroundService.stop(context)
         }

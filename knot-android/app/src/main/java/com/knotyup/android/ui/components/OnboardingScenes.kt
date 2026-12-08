@@ -119,8 +119,8 @@ internal fun SceneLan(connected: Boolean, t: (String) -> String) {
     }
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Box(Modifier.size(90.dp), contentAlignment = Alignment.Center) {
-                // 扩散波纹
+            Box(Modifier.size(100.dp), contentAlignment = Alignment.Center) {
+                // 扩散波纹（从 WiFi 图标向外）
                 Canvas(Modifier.fillMaxSize()) {
                     val maxR = size.minDimension / 2f
                     for (i in 0..1) {
@@ -132,8 +132,14 @@ internal fun SceneLan(connected: Boolean, t: (String) -> String) {
                             style = Stroke(2.dp.toPx()),
                         )
                     }
-                    drawCircle(accent, radius = 14.dp.toPx(), center = Offset(size.width / 2, size.height / 2))
                 }
+                // WiFi 图标（实心风格，居中）
+                Icon(
+                    painterResource(com.knotyup.android.R.drawable.ic_wifi),
+                    contentDescription = null,
+                    tint = accent,
+                    modifier = Modifier.size(40.dp),
+                )
             }
             Spacer(Modifier.height(18.dp))
             listOf("MacBook", "Windows", "Android").forEachIndexed { i, name ->
@@ -270,49 +276,112 @@ internal fun SceneReady(t: (String) -> String) {
     }
 }
 
-/** ⑥ 后台保活：锁屏状态下通知仍能送达——底部锁屏条 + 通知滑入循环。 */
+/** ⑥ 后台保活：模拟「耗电和后台」设置页——电池图标 + 三个后台选项，「允许后台运行」勾选循环。 */
 @Composable
 internal fun SceneBattery(t: (String) -> String) {
     val accent = MaterialTheme.colorScheme.primary
-    val slide = remember { Animatable(-1f) }
+    val surface = MaterialTheme.colorScheme.surfaceVariant
+    val check = remember { Animatable(0f) }
     LaunchedEffect(Unit) {
         while (true) {
-            delay(400)
-            slide.animateTo(0f, tween(500, easing = FastOutSlowInEasing))
-            delay(1300)
-            slide.animateTo(-1f, tween(400, easing = FastOutSlowInEasing))
-            delay(500)
+            check.animateTo(0f)
+            delay(600)
+            check.animateTo(1f, tween(400, easing = FastOutSlowInEasing)) // 勾选"允许后台运行"
+            delay(1600)
         }
     }
-    Box(Modifier.fillMaxSize()) {
-        // 屏幕中央：屏幕已关闭提示（锁屏）
-        Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-            Box(
-                Modifier
-                    .size(56.dp)
-                    .clip(CircleShape)
-                    .background(accent.copy(alpha = 0.12f)),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text("⚡", fontSize = 28.sp, color = accent)
-            }
-            Spacer(Modifier.height(8.dp))
-            Text(t("ob_battery"), fontSize = 11.sp, color = accent)
-        }
-        // 通知滑入（屏幕关闭时仍能送达）
+    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         Column(
             Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 10.dp)
-                .offset(y = (-80f + 120f * (slide.value + 1f)).dp)
-                .alpha((slide.value + 1f).coerceIn(0f, 1f))
-                .clip(RoundedCornerShape(10.dp))
-                .background(accent)
-                .padding(9.dp),
+                .padding(horizontal = 14.dp)
+                .clip(RoundedCornerShape(14.dp))
+                .background(surface.copy(alpha = 0.6f))
+                .padding(14.dp),
         ) {
-            Text("Knot", fontSize = 10.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
-            Spacer(Modifier.height(4.dp))
-            Text(t("ob_notif_copied"), fontSize = 10.sp, color = Color.White)
+            // 顶部：APP icon + 标题
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    Modifier.size(34.dp).clip(RoundedCornerShape(9.dp)).background(accent.copy(alpha = 0.14f)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        painterResource(R.drawable.ic_knot), contentDescription = null,
+                        tint = accent, modifier = Modifier.size(20.dp),
+                    )
+                }
+                Spacer(Modifier.width(10.dp))
+                Column {
+                    Text(t("ob_allow_high"), fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = accent)
+                    Text("KnotYup", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+            Spacer(Modifier.height(12.dp))
+            // 三个后台选项
+            BackgroundOption(t("ob_bg_smart"), selected = false, accent)
+            Spacer(Modifier.height(7.dp))
+            BackgroundOption(
+                t("ob_bg_allow"), selected = true, accent,
+                checkAlpha = check.value,
+            )
+            Spacer(Modifier.height(7.dp))
+            BackgroundOption(t("ob_bg_deny"), selected = false, accent)
+        }
+    }
+}
+
+/** 单行后台选项：选中时高亮 + 勾选（checkAlpha 驱动勾选出现动画）。 */
+@Composable
+private fun BackgroundOption(
+    label: String,
+    selected: Boolean,
+    accent: Color,
+    checkAlpha: Float = 1f,
+) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(9.dp))
+            .background(if (selected) accent.copy(alpha = 0.12f * checkAlpha) else Color.Transparent)
+            .padding(horizontal = 10.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            label, fontSize = 10.5.sp,
+            color = if (selected) {
+                androidx.compose.ui.graphics.lerp(
+                    MaterialTheme.colorScheme.onSurfaceVariant, accent, checkAlpha
+                )
+            } else MaterialTheme.colorScheme.onSurfaceVariant,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+            modifier = Modifier.weight(1f),
+        )
+        if (selected) {
+            // 勾选圆圈：Canvas 画圆 + 对勾路径，几何居中（避免 Text 行高导致 ✓ 偏上）
+            Canvas(
+                Modifier
+                    .size(15.dp)
+                    .alpha(checkAlpha)
+                    .scale(0.6f + 0.4f * checkAlpha),
+            ) {
+                drawCircle(color = accent, radius = size.minDimension / 2f)
+                val checkPath = androidx.compose.ui.graphics.Path().apply {
+                    moveTo(size.width * 0.27f, size.height * 0.51f)
+                    lineTo(size.width * 0.43f, size.height * 0.67f)
+                    lineTo(size.width * 0.73f, size.height * 0.31f)
+                }
+                drawPath(
+                    path = checkPath,
+                    color = Color.White,
+                    style = Stroke(
+                        width = 1.6.dp.toPx(),
+                        cap = androidx.compose.ui.graphics.StrokeCap.Round,
+                        join = androidx.compose.ui.graphics.StrokeJoin.Round,
+                    ),
+                )
+            }
+        } else {
+            Box(Modifier.size(15.dp))
         }
     }
 }
