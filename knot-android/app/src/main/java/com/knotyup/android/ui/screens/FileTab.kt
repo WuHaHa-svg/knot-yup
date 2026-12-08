@@ -293,8 +293,12 @@ private fun DeviceFolderRow(member: DeviceInfo, count: Int, onClick: () -> Unit)
                 .background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(9.dp)),
             contentAlignment = Alignment.Center,
         ) {
+            // 支持 Wi-Fi Direct 的设备用专属「快传文件夹」图标（闪电在正中央）
             Image(
-                painterResource(R.drawable.ic_folder), null, Modifier.size(17.dp),
+                painterResource(
+                    if (member.directAddr.isNotEmpty()) R.drawable.ic_folder_flash
+                    else R.drawable.ic_folder
+                ), null, Modifier.size(19.dp),
                 colorFilter = ColorFilter.tint(MaterialTheme.colorScheme.onSurfaceVariant),
             )
         }

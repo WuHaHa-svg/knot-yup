@@ -13,6 +13,7 @@ import com.knotyup.android.net.KnotGroupServer
 import com.knotyup.android.net.TaskEvent
 import com.knotyup.android.net.TaskStatus
 import com.knotyup.android.net.TransferTask
+import com.knotyup.android.net.WifiDirectLink
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
@@ -59,6 +60,11 @@ object AppState {
     private var _fileIndex: FileIndex? = null
     val fileIndex: FileIndex
         get() = _fileIndex ?: error("FileIndex 未初始化（appContext 未注入）")
+
+    /** Wi-Fi Direct 临时直连链路（传输前建链、传完即断） */
+    val wifiDirect: WifiDirectLink by lazy {
+        WifiDirectLink(appContext ?: error("appContext 未注入"))
+    }
 
     /** P2P 供种/下载服务（设备级常驻） */
     val p2pFile = P2pFileService(
@@ -247,6 +253,16 @@ object AppState {
     /** 初始化文件共享（appContext 注入后调用，幂等） */
     fun initFiles(ctx: Context) {
         if (_fileIndex == null) _fileIndex = FileIndex(ctx)
+        // Wi-Fi Direct 能力检测：支持则取本机 P2P device address（MAC）上报。
+        // 空字符串 = 不支持；非空 = 支持且地址可用。心跳会刷新以对抗 MAC 随机化。
+        val supportsDirect = runCatching {
+            ctx.packageManager.hasSystemFeature(android.content.pm.PackageManager.FEATURE_WIFI_DIRECT)
+        }.getOrDefault(false)
+        if (supportsDirect) wifiDirect.init()
+        // 只上报能力（本机 P2P MAC），不预建组。
+        // Wi-Fi Direct 组在传输时由下载端 connect 触发、双方自动协商 GO——
+        // 两端都预建组会导致 p2p0 接口冲突（GO vs GO），连接失败。
+        device = device.copy(directAddr = wifiDirect.localAddress())
     }
 
     /** 带预留地址的设备信息（入群用），含 P2P 供种地址与本机 fileList */
@@ -655,18 +671,36 @@ object AppState {
     suspend fun downloadSharedFile(seedId: String, file: SharedFile): String = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
         val ctx = appContext ?: error("appContext 未注入")
         val seedMember = session.value.members.firstOrNull { it.id == seedId }
-        val seedAddr = seedMember?.fileAddr ?: error("供种者不在线")
         val seedName = seedMember!!.name
+        var seedAddr = seedMember.fileAddr ?: error("供种者不在线")
         // 传输任务诞生（下载方上报 queuing）；task_id 随 P2P 请求帧传给供种方
         val taskId = java.util.UUID.randomUUID().toString()
         val now = System.currentTimeMillis()
+        // 协议决策：双方都支持 Wi-Fi Direct 才标记直连，否则 P2P 兜底
+        val seederMac = seedMember.directAddr
+        var viaDirect = seederMac.isNotEmpty() && device.directAddr.isNotEmpty()
         val task = TransferTask(
             taskId, file.fileId, file.name, file.size, file.mime,
             seedId, seedName, device.id, device.name,
             TaskStatus.QUEUING, 0, 0L, "", "", "",
+            viaDirect,
             now, now,
         )
         if (isOwner()) server?.localTaskAdd(task) else client.sendTaskAdd(task)
+        // Wi-Fi Direct 建链（任务已上报，建链不阻塞任务诞生）。
+        // 下载端 connect → 双方自动协商 GO → 拿 GO IP 替换 seedAddr。失败降级 P2P。
+        var directLinkEstablished = false
+        if (viaDirect) {
+            val linkResult = wifiDirect.connect(seederMac)
+            if (linkResult.isSuccess) {
+                val goIp = linkResult.getOrThrow()
+                val seedPort = seedAddr.substringAfterLast(":")
+                seedAddr = "$goIp:$seedPort" // 供种端 seeder 绑 0.0.0.0，P2P 接口上同端口可达
+                directLinkEstablished = true
+            } else {
+                viaDirect = false // 建链失败 → 降级 P2P
+            }
+        }
         val resolver = ctx.contentResolver
         val collection = android.provider.MediaStore.Downloads.getContentUri(android.provider.MediaStore.VOLUME_EXTERNAL_PRIMARY)
         val values = android.content.ContentValues().apply {
@@ -691,11 +725,13 @@ object AppState {
                 )
             } finally {
                 out.close()
+                if (directLinkEstablished) wifiDirect.disconnect() // 传完即断
             }
             values.clear()
             values.put(android.provider.MediaStore.MediaColumns.IS_PENDING, 0)
             resolver.update(uri, values, null, null)
         } catch (e: Exception) {
+            if (directLinkEstablished) wifiDirect.disconnect()
             resolver.delete(uri, null, null)
             // 本机主动取消不报 Failed——群主已置 cancelled；其它失败照常上报（与供种方双保险）
             if (e !is com.knotyup.android.file.DownloadCancelledException) {

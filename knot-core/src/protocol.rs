@@ -15,7 +15,7 @@ pub const TRANSFER_TIMEOUT_MS: u64 = 5_000;
 /// 解散：成员收到 dissolve 后延迟退出（给 UI 缓冲）
 pub const DISSOLVE_EXIT_MS: u64 = 800;
 /// 文件传输：分块大小（64 KiB），双端常量必须一致
-pub const FILE_CHUNK_SIZE: usize = 65_536;
+pub const FILE_CHUNK_SIZE: usize = 4 * 1024 * 1024; // 4MiB：大块摊薄 syscall/加密nonce开销，跑满带宽
 
 pub fn heartbeat_interval() -> Duration {
     Duration::from_millis(HEARTBEAT_MS)
@@ -54,6 +54,10 @@ pub struct DeviceInfo {
     /// 该成员共享的文件列表（文件夹随成员走）。join 时携带，随成员表同步。
     #[serde(default)]
     pub file_list: Vec<SharedFile>,
+    /// Wi-Fi Direct 地址（P2P MAC 或 GO IP）；空字符串=不支持，非空=支持并直接可用。
+    /// 双方都非空时传输走直连，否则 P2P 兜底。心跳会刷新该字段以对抗 MAC 随机化。
+    #[serde(default)]
+    pub direct_addr: String,
 }
 
 impl DeviceInfo {
@@ -141,6 +145,9 @@ pub struct TransferTask {
     pub canceller_id: String,
     /// 取消者设备名快照（创建取消时固化，UI 直接用）
     pub canceller_name: String,
+    /// 传输协议标记：true=Wi-Fi Direct 直连，false=局域网 P2P 兜底（创建时按双方 direct_addr 决定）
+    #[serde(default)]
+    pub via_direct: bool,
     pub created_at: u64,
     pub updated_at: u64,
 }
@@ -286,6 +293,7 @@ mod tests {
             downloader_id: "dev-A".into(), downloader_name: "Alice's PC".into(),
             status: TaskStatus::Transferring, progress: 42, transferred: 440401,
             error: "".into(), canceller_id: "dev-C".into(), canceller_name: "Carol's PC".into(),
+            via_direct: false,
             created_at: 1000, updated_at: 2000,
         }
     }

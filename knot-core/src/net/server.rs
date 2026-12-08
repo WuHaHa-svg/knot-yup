@@ -304,8 +304,15 @@ impl GroupServer {
                             }).await;
                             tasks_server.broadcast_tasks().await;
                         }
-                        Some(Message::Ping { seq, .. }) => {
-                            // 回执：成员表快照即状态同步（群主身份看 role 字段）
+                        Some(Message::Ping { seq, device, .. }) => {
+                            // 回执：成员表快照即状态同步（群主身份看 role 字段）。
+                            // 顺便刷新 direct_addr（P2P MAC 会随机化，心跳携带最新值）。
+                            {
+                                let mut members_now = members.write().await;
+                                if let Some((info, _)) = members_now.get_mut(&device_id) {
+                                    info.direct_addr = device.direct_addr.clone();
+                                }
+                            }
                             tracing::debug!(target: "ws/server", "<- ping#{seq} [{peer}] -> pong#{seq}");
                             let pong = Message::Pong {
                                 members: {

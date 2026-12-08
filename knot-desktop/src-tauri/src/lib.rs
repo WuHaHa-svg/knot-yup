@@ -19,6 +19,7 @@ mod files;
 mod injector;
 mod state;
 mod touchpad;
+mod wifi_direct;
 
 /// 调试日志：仅 debug 构建生效（发布版为空操作，参数被编译器消除）。
 #[cfg(debug_assertions)]
@@ -78,6 +79,8 @@ pub fn run() {
                 touchpad_addr: None,
                 role: None,
                 file_list: vec![],
+                // 桌面端 Wi-Fi Direct：Mac/Linux 恒空走 P2P；Windows 用 WinRT 取本机 P2P 地址
+                direct_addr: wifi_direct::local_direct_addr(),
             };
 
             // 剪贴板监视线程 + 本机变化通道

@@ -338,6 +338,8 @@ pub(crate) async fn forward_task_events(
     mut rx: tokio::sync::mpsc::UnboundedReceiver<knot_core::protocol::TaskEvent>,
 ) {
     use knot_core::protocol::TaskEvent;
+    // 进度节流：只在整数百分比变化时 emit（16384 块 → 最多 100 次 IPC）
+    let mut last_progress: std::collections::HashMap<String, u32> = std::collections::HashMap::new();
     while let Some(ev) = rx.recv().await {
         let session = state.session.lock().await;
         let Some(s) = session.as_ref() else { continue };
@@ -358,11 +360,15 @@ pub(crate) async fn forward_task_events(
                 }
             }
             TaskEvent::Progress { task_id, transferred, total } => {
-                // 进度只当事人本地知道：emit 给本机前端，不上报 WS、不写传输记录
+                // 进度只当事人本地知道：emit 给本机前端，不上报 WS、不写传输记录。
+                // 只在整数百分比变化时 emit——每 64KB 一次 IPC（1GB=16384 次）纯属浪费。
                 let progress = if *total == 0 { 0 } else { (*transferred * 100 / *total).min(100) as u32 };
-                let _ = app.emit("knot://file-progress", serde_json::json!({
-                    "task_id": task_id, "progress": progress, "transferred": transferred, "total": total,
-                }));
+                if last_progress.get(task_id).copied() != Some(progress) {
+                    last_progress.insert(task_id.clone(), progress);
+                    let _ = app.emit("knot://file-progress", serde_json::json!({
+                        "task_id": task_id, "progress": progress, "transferred": transferred, "total": total,
+                    }));
+                }
             }
             TaskEvent::Failed { task_id, error } => {
                 if let Some(server) = &s.server {

@@ -116,8 +116,8 @@ internal fun DevicesTab(
                 val dark = androidx.compose.foundation.isSystemInDarkTheme()
                 val (iconRes, rawBg) = when (m.platform) {
                     "macos" -> R.drawable.ic_os_mac to Color(0xFFECECF1)
-                    "windows" -> R.drawable.ic_os_win to Color(0xFFE7F0FB)
-                    "android" -> R.drawable.ic_os_android to Color(0xFFE6F4EA)
+                    "windows" -> R.drawable.ic_os_win to Color(0xFFECECF1)
+                    "android" -> R.drawable.ic_os_android to Color(0xFFECECF1)
                     else -> R.drawable.ic_devices to MaterialTheme.colorScheme.surfaceVariant
                 }
                 val bg = if (dark) rawBg.copy(alpha = 0.22f) else rawBg
@@ -134,9 +134,7 @@ internal fun DevicesTab(
                     ) {
                         Image(
                             painterResource(iconRes), null, Modifier.size(18.dp),
-                            colorFilter = if (m.platform == "macos" && dark) {
-                                ColorFilter.tint(Color(0xFFE8E8ED))
-                            } else null,
+                            colorFilter = if (dark) ColorFilter.tint(Color(0xFFE8E8ED)) else null,
                         )
                     }
                     Spacer(Modifier.width(10.dp))
@@ -327,7 +325,7 @@ internal fun TouchpadTab(t: (String) -> String, members: List<DeviceInfo>) {
             desktops.forEach { m ->
                 val (iconRes, rawBg) = when (m.platform) {
                     "macos" -> R.drawable.ic_os_mac to Color(0xFFECECF1)
-                    else -> R.drawable.ic_os_win to Color(0xFFE7F0FB)
+                    else -> R.drawable.ic_os_win to Color(0xFFECECF1)
                 }
                 val bg = if (dark) rawBg.copy(alpha = 0.22f) else rawBg
                 Row(
@@ -341,7 +339,7 @@ internal fun TouchpadTab(t: (String) -> String, members: List<DeviceInfo>) {
                     Box(Modifier.size(32.dp).background(bg, RoundedCornerShape(9.dp)),
                         contentAlignment = Alignment.Center) {
                         Image(painterResource(iconRes), null, Modifier.size(18.dp),
-                            colorFilter = if (m.platform == "macos" && dark) ColorFilter.tint(Color(0xFFE8E8ED)) else null)
+                            colorFilter = if (dark) ColorFilter.tint(Color(0xFFE8E8ED)) else null)
                     }
                     Spacer(Modifier.width(10.dp))
                     Column(Modifier.weight(1f)) {

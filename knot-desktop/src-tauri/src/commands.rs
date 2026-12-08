@@ -339,15 +339,19 @@ pub(crate) async fn download_file(
     dest: String,
 ) -> Result<serde_json::Value, String> {
     // 找供种者 file_addr
-    let (pin, my_id, my_name, seed_name, seed_addr, src_meta) = {
+    let (pin, my_id, my_name, seed_name, seed_addr, src_meta, via_direct, seed_direct_addr) = {
         let s = state.session.lock().await;
         let session = s.as_ref().ok_or("NOT_IN_GROUP")?;
         let pin = session.pin.clone();
         let my = state.device.lock().await.clone();
         let my_id = my.as_ref().map(|d| d.id.clone()).unwrap_or_default();
         let my_name = my.as_ref().map(|d| d.name.clone()).unwrap_or_default();
+        let my_direct = my.as_ref().map(|d| !d.direct_addr.is_empty()).unwrap_or(false);
         let seed = session.members.iter().find(|m| m.id == seed_device_id);
         let seed_name = seed.map(|m| m.name.clone()).unwrap_or_default();
+        // 协议决策：仅双方都支持 Wi-Fi Direct 才标记直连，否则 P2P 兜底
+        let seed_direct_addr = seed.map(|m| m.direct_addr.clone()).unwrap_or_default();
+        let via_direct = my_direct && !seed_direct_addr.is_empty();
         let seed_addr = seed.and_then(|m| m.file_addr.clone()).ok_or("SEED_NO_ADDR")?;
         let src_meta = {
             let map = state.file_map.lock().await;
@@ -355,8 +359,22 @@ pub(crate) async fn download_file(
                 .and_then(|list| list.iter().find(|f| f.file_id == src_file_id).cloned())
                 .ok_or("FILE_NOT_FOUND")?
         };
-        (pin, my_id, my_name, seed_name, seed_addr, src_meta)
+        (pin, my_id, my_name, seed_name, seed_addr, src_meta, via_direct, seed_direct_addr)
     };
+    // Wi-Fi Direct 建链：连接供种端（GO），拿 GO IP 替换 seed_addr；失败降级 P2P。
+    let mut seed_addr = seed_addr;
+    let mut via_direct = via_direct;
+    let mut direct_link = false;
+    if via_direct {
+        match crate::wifi_direct::connect(&seed_direct_addr).await {
+            Ok(go_ip) => {
+                let port = seed_addr.rsplit_once(':').map(|(_, p)| p).unwrap_or("");
+                seed_addr = format!("{}:{}", go_ip, port);
+                direct_link = true;
+            }
+            Err(_) => via_direct = false, // 降级 P2P
+        }
+    }
     let dest_path = std::path::Path::new(&dest);
     // 传输任务诞生（下载方上报，status=queuing）；task_id 随 P2P 请求帧传给供种方
     let task_id = device_id();
@@ -377,6 +395,8 @@ pub(crate) async fn download_file(
         error: String::new(),
         canceller_id: String::new(),
         canceller_name: String::new(),
+        // 协议决策：仅双方都支持 Wi-Fi Direct 才标记直连，否则 P2P 兜底
+        via_direct,
         created_at: now,
         updated_at: now,
     };
@@ -397,15 +417,19 @@ pub(crate) async fn download_file(
     state.task_cancels.lock().await.insert(task_id.clone(), cancel_tx);
     let progress_task = task_id.clone();
     let progress_app = app.clone();
+    // 只在整数百分比变化时 emit，避免每块一次 IPC（Fn 闭包需用原子变量）
+    let last_pct = std::sync::atomic::AtomicU32::new(u32::MAX);
     let result = fetch_file(
         &seed_addr, &pin, &src_file_id, &seed_device_id, &my_id,
         &src_meta.name, &src_meta.mime, dest_path, &task_id,
         Some(cancel_rx),
         Some(&|received: u64, total: u64| {
             let p = if total == 0 { 0 } else { (received * 100 / total).min(100) as u32 };
-            let _ = progress_app.emit("knot://file-progress", serde_json::json!({
-                "task_id": progress_task, "progress": p, "transferred": received, "total": total,
-            }));
+            if p != last_pct.swap(p, std::sync::atomic::Ordering::Relaxed) {
+                let _ = progress_app.emit("knot://file-progress", serde_json::json!({
+                    "task_id": progress_task, "progress": p, "transferred": received, "total": total,
+                }));
+            }
         }),
     )
     .await;
@@ -435,7 +459,9 @@ pub(crate) async fn download_file(
             return Ok(serde_json::json!({ "cancelled": true }));
         }
     }
-    result.map_err(|e| format!("下载失败: {e}"))?;
+    let final_result = result.map_err(|e| format!("下载失败: {e}"));
+    if direct_link { crate::wifi_direct::disconnect(); }
+    final_result?;
     // 下载即终点：不再登记/广播，前端只消费 done 标识
     Ok(serde_json::json!({ "done": true }))
 }

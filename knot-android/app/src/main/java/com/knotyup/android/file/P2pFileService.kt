@@ -118,6 +118,9 @@ class P2pFileService(
 
     private fun serveOne(socket: Socket) {
         socket.tcpNoDelay = true // 关 Nagle：块帧立即发出，不攒延迟
+        // 调大 TCP buffer：WiFi + 大文件场景默认 buffer 会限制吞吐
+        runCatching { socket.sendBufferSize = 16 * 1024 * 1024 }
+        runCatching { socket.receiveBufferSize = 16 * 1024 * 1024 }
         val input = DataInputStream(socket.getInputStream())
         val output = DataOutputStream(socket.getOutputStream())
         val reqLen = input.readInt()
@@ -211,7 +214,11 @@ class P2pFileService(
     ): P2pDownloadResult = kotlinx.coroutines.withContext(Dispatchers.IO) {
         val host = addr.substringBefore(":")
         val port = addr.substringAfter(":").toInt()
-        val socket = Socket(host, port).apply { soTimeout = 30000; tcpNoDelay = true }
+        val socket = Socket(host, port).apply {
+            soTimeout = 30000; tcpNoDelay = true
+            runCatching { sendBufferSize = 16 * 1024 * 1024 }
+            runCatching { receiveBufferSize = 16 * 1024 * 1024 }
+        }
         if (taskId.isNotEmpty()) downloadSockets[taskId] = socket
         try {
         socket.use { s ->

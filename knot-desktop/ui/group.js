@@ -329,7 +329,7 @@ function renderFiles() {
       seenFileItems.add(m.id);
       row.className = `file-folder${seen ? ' no-anim' : ''}`;
       row.innerHTML = `
-        <div class="folder-ic"><svg class="icon"><use href="#i-folder"/></svg></div>
+        <div class="folder-ic"><svg class="icon"><use href="#${m.is_direct ? 'i-folder-flash' : 'i-folder'}"/></svg></div>
         <span class="folder-name">${escapeHtml(m.name)}</span>
         <span class="folder-count">${files.length}</span>
       `;

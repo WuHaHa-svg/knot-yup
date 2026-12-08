@@ -263,11 +263,9 @@ body {
   display: grid; place-items: center;
   font-size: 13px; font-weight: 700; color: #fff;
 }
-/* 平台头像：按系统着色 */
+/* 平台头像：统一灰白底 + 黑色图形（对齐 macOS 图标风格） */
 .avatar .icon { width: 18px; height: 18px; }
-.avatar.os-mac { background: #ececf1; color: #1d1d1f; }
-.avatar.os-win { background: #e7f0fb; color: #0078d4; }
-.avatar.os-droid { background: #e6f4ea; color: #34a853; }
+.avatar.os-mac, .avatar.os-win, .avatar.os-droid { background: #ececf1; color: #1d1d1f; }
 .avatar.os-linux { background: var(--surface-2); color: var(--text-2); }
 .self-mark { color: var(--accent); flex-shrink: 0; }
 .member-meta { flex: 1; min-width: 0; }

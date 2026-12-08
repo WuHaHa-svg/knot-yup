@@ -84,7 +84,13 @@ class KnotGroupServer(
         val inner = if (msg is Msg.Encrypted) Msg.parse(cipher.decrypt(msg.data) ?: return) else msg
         when (inner) {
             is Msg.Ping -> {
-                // 回执：成员表快照即状态同步（群主身份看 role 字段）
+                // 回执：成员表快照即状态同步（群主身份看 role 字段）。
+                // 顺便刷新 direct_addr（P2P MAC 会随机化，心跳携带最新值）。
+                members[senderId]?.let { (d, w) ->
+                    if (d.directAddr != inner.device.directAddr) {
+                        members[senderId] = d.copy(directAddr = inner.device.directAddr) to w
+                    }
+                }
                 android.util.Log.d("KnotYup", "<- ping#${inner.seq} -> pong#${inner.seq}")
                 runCatching {
                     ws.send(Msg.Pong(memberList(), inner.seq, System.currentTimeMillis()).toJson())

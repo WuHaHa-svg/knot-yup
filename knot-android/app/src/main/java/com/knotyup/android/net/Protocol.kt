@@ -18,8 +18,8 @@ object Proto {
     const val WATCHDOG_MS = 35_000L
     const val TRANSFER_TIMEOUT_MS = 5_000L
     const val DISSOLVE_EXIT_MS = 800L
-    /** 文件分块大小 64KiB，与 knot-core FILE_CHUNK_SIZE 一致 */
-    const val FILE_CHUNK_SIZE = 65_536
+    /** 文件分块大小 4MiB，与 knot-core FILE_CHUNK_SIZE 一致 */
+    const val FILE_CHUNK_SIZE = 4 * 1024 * 1024
 }
 
 data class DeviceInfo(
@@ -36,6 +36,8 @@ data class DeviceInfo(
     val role: String? = null,
     /** 该成员共享的文件列表（文件夹随成员走）。join 时携带，随成员表同步 */
     val fileList: List<SharedFile> = emptyList(),
+    /** Wi-Fi Direct 地址（P2P MAC/GO IP）；空=不支持，非空=支持。双方非空才走直连 */
+    val directAddr: String = "",
 ) {
     val isOwner: Boolean get() = role == "owner"
 
@@ -46,6 +48,7 @@ data class DeviceInfo(
         touchpadAddr?.let { put("touchpad_addr", it) }
         role?.let { put("role", it) }
         put("file_list", org.json.JSONArray(fileList.map { it.toJson() }))
+        put("direct_addr", directAddr)
     }
 
     companion object {
@@ -56,6 +59,7 @@ data class DeviceInfo(
             if (o.has("touchpad_addr")) o.getString("touchpad_addr") else null,
             if (o.has("role")) o.getString("role") else null,
             if (o.has("file_list")) SharedFile.listFromJson(o.getJSONArray("file_list")) else emptyList(),
+            o.optString("direct_addr", ""),
         )
     }
 }
@@ -114,6 +118,8 @@ data class TransferTask(
     val error: String,
     val cancellerId: String,
     val cancellerName: String,
+    /** 传输协议：true=Wi-Fi Direct 直连，false=局域网 P2P 兜底 */
+    val viaDirect: Boolean = false,
     val createdAt: Long,
     val updatedAt: Long,
 ) {
@@ -124,6 +130,7 @@ data class TransferTask(
         put("downloader_id", downloaderId); put("downloader_name", downloaderName)
         put("status", status.wire); put("progress", progress); put("transferred", transferred)
         put("error", error); put("canceller_id", cancellerId); put("canceller_name", cancellerName)
+        put("via_direct", if (viaDirect) 1 else 0)
         put("created_at", createdAt); put("updated_at", updatedAt)
     }
 
@@ -136,6 +143,7 @@ data class TransferTask(
             TaskStatus.fromWire(o.getString("status")),
             o.optInt("progress"), o.optLong("transferred"), o.optString("error"),
             o.getString("canceller_id"), o.getString("canceller_name"),
+            o.optInt("via_direct", 0) == 1,
             o.optLong("created_at"), o.optLong("updated_at"),
         )
 
@@ -306,42 +314,53 @@ class KnotCipher(pin: String) {
         MessageDigest.getInstance("SHA-256").digest("knotyup-v1|$pin".toByteArray()),
         "AES",
     )
+    // 复用实例：Cipher.getInstance 是反射创建（昂贵），SecureRandom 实例化也昂贵。
+    // 文件传输每 64KB 一块，1GB=16384 次，之前每块都 new 是纯 CPU 浪费。
+    private val secureRandom = java.security.SecureRandom()
+    private val encCipher = Cipher.getInstance("AES/GCM/NoPadding")
+    private val decCipher = Cipher.getInstance("AES/GCM/NoPadding")
 
+    /** 消息加密（短文本，与文件块共用 key 但独立 nonce 空间）。 */
+    @Synchronized
     fun encrypt(plaintext: String): String {
-        val nonce = ByteArray(12).also { java.security.SecureRandom().nextBytes(it) }
-        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-        cipher.init(Cipher.ENCRYPT_MODE, key, GCMParameterSpec(128, nonce))
-        val ct = cipher.doFinal(plaintext.toByteArray())
+        val nonce = ByteArray(12).also { secureRandom.nextBytes(it) }
+        encCipher.init(Cipher.ENCRYPT_MODE, key, GCMParameterSpec(128, nonce))
+        val ct = encCipher.doFinal(plaintext.toByteArray())
         return android.util.Base64.encodeToString(nonce + ct, android.util.Base64.NO_WRAP)
     }
 
+    @Synchronized
     fun decrypt(data: String): String? {
         return try {
             val buf = android.util.Base64.decode(data, android.util.Base64.NO_WRAP)
             if (buf.size < 12) return null
-            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-            cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, buf.copyOfRange(0, 12)))
-            String(cipher.doFinal(buf.copyOfRange(12, buf.size)))
+            decCipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, buf, 0, 12))
+            String(decCipher.doFinal(buf, 12, buf.size - 12))
         } catch (_: Exception) {
             null
         }
     }
 
     /** 文件分块加密：随机 12B nonce，返回 nonce || ciphertext（与 knot-core encrypt_chunk 一致）。 */
+    @Synchronized
     fun encryptChunk(plain: ByteArray): ByteArray {
-        val nonce = ByteArray(12).also { java.security.SecureRandom().nextBytes(it) }
-        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-        cipher.init(Cipher.ENCRYPT_MODE, key, GCMParameterSpec(128, nonce))
-        return nonce + cipher.doFinal(plain)
+        val nonce = ByteArray(12).also { secureRandom.nextBytes(it) }
+        encCipher.init(Cipher.ENCRYPT_MODE, key, GCMParameterSpec(128, nonce))
+        val ct = encCipher.doFinal(plain)
+        // 拼 nonce+ct（只一次拷贝结果，避免中间数组）
+        val out = ByteArray(12 + ct.size)
+        System.arraycopy(nonce, 0, out, 0, 12)
+        System.arraycopy(ct, 0, out, 12, ct.size)
+        return out
     }
 
     /** 文件分块解密：入参 nonce || ciphertext。 */
+    @Synchronized
     fun decryptChunk(data: ByteArray): ByteArray? {
         return try {
             if (data.size < 12) return null
-            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-            cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, data.copyOfRange(0, 12)))
-            cipher.doFinal(data.copyOfRange(12, data.size))
+            decCipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, data, 0, 12))
+            decCipher.doFinal(data, 12, data.size - 12)
         } catch (_: Exception) {
             null
         }

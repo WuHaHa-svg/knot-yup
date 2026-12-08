@@ -116,15 +116,17 @@
     <symbol id="i-os-mac" viewBox="0 0 24 24">
       <path fill="currentColor" d="M16.4 12.9c0-2 1.6-3 1.7-3.1-.9-1.4-2.4-1.6-2.9-1.6-1.2-.1-2.4.7-3 .7-.6 0-1.6-.7-2.6-.7-1.3 0-2.6.8-3.3 2-1.4 2.4-.4 6 1 7.9.7.9 1.5 1.9 2.6 1.9 1 0 1.4-.6 2.7-.6s1.6.6 2.7.6c1.1 0 1.8-1 2.5-2 .8-1.2 1.1-2.3 1.1-2.4-.1 0-2.3-.8-2.5-2.7zM14.4 6.6c.6-.7.9-1.7.8-2.6-.9 0-2 .6-2.6 1.3-.6.6-1 1.6-.9 2.6 1 .1 2-.5 2.7-1.3z"/>
     </symbol>
-    <symbol id="i-os-win" viewBox="0 0 24 24" fill="none">
-      <path d="M3.5 5.5h7.2v6H3.5zM13.3 5.5h7.2v8.5h-7.2zM3.5 12.5h7.2v6H3.5zM13.3 15h7.2v3.5h-7.2z"
-        stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/>
+    <symbol id="i-os-win" viewBox="0 0 24 24" fill="currentColor">
+      <path d="M3.5 5.5h7.2v6H3.5zM13.3 5.5h7.2v8.5h-7.2zM3.5 12.5h7.2v6H3.5zM13.3 15h7.2v3.5h-7.2z"/>
     </symbol>
-    <symbol id="i-os-android" viewBox="0 0 24 24" fill="none">
-      <path d="M7 10a5 5 0 0 1 10 0v6.5H7zM7 13h10M8.7 5.6 7.4 3.8M15.3 5.6l1.3-1.8M6.5 16.5v2M17.5 16.5v2"
-        stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
-      <circle cx="10" cy="8.3" r="0.9" fill="currentColor"/>
-      <circle cx="14" cy="8.3" r="0.9" fill="currentColor"/>
+    <symbol id="i-os-android" viewBox="0 0 24 24">
+      <!-- 天线 -->
+      <path d="M8.7 5.6 7.4 3.8M15.3 5.6l1.3-1.8" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" fill="none"/>
+      <!-- 头身实心（evenodd 挖眼睛，深/浅色都正常） -->
+      <path d="M7 10a5 5 0 0 1 10 0v6.5H7z M10 8.3m-0.9 0a0.9 0.9 0 1 1 1.8 0a0.9 0.9 0 1 1 -1.8 0 M14 8.3m-0.9 0a0.9 0.9 0 1 1 1.8 0a0.9 0.9 0 1 1 -1.8 0"
+        fill="currentColor" fill-rule="evenodd"/>
+      <!-- 手臂 + 腿（实心） -->
+      <path d="M6.2 10.2h1.4v4.2H6.2zM16.4 10.2h1.4v4.2h-1.4zM8.4 16.5h1.6v2.2H8.4zM14 16.5h1.6v2.2H14z" fill="currentColor"/>
     </symbol>
     <symbol id="i-share" viewBox="0 0 24 24" fill="none">
       <rect x="3.5" y="3.5" width="6.5" height="6.5" rx="1.6" stroke="currentColor" stroke-width="1.7"/>
@@ -146,6 +148,10 @@
     </symbol>
     <symbol id="i-folder" viewBox="0 0 24 24" fill="none">
       <path d="M3.5 6.5A1.5 1.5 0 0 1 5 5h4l2 2.5h8A1.5 1.5 0 0 1 20.5 9v9A1.5 1.5 0 0 1 19 19.5H5A1.5 1.5 0 0 1 3.5 18z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/>
+    </symbol>
+    <symbol id="i-folder-flash" viewBox="0 0 24 24" fill="none">
+      <path d="M3.5 6.5A1.5 1.5 0 0 1 5 5h4l2 2.5h8A1.5 1.5 0 0 1 20.5 9v9A1.5 1.5 0 0 1 19 19.5H5A1.5 1.5 0 0 1 3.5 18z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/>
+      <path d="M13 8.5 9.2 14h2.6l-0.6 3.8L15.5 12h-2.8z" fill="var(--accent)"/>
     </symbol>
     <symbol id="i-file" viewBox="0 0 24 24" fill="none">
       <path d="M6 3.5h8l4 4v13A1.5 1.5 0 0 1 16.5 22h-10A1.5 1.5 0 0 1 5 20.5v-15A1.5 1.5 0 0 1 6.5 3.5z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/>

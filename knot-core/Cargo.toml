@@ -6,6 +6,7 @@ description = "KnotYup protocol core: discovery, groups, clipboard sync"
 
 [dependencies]
 tokio = { version = "1", features = ["full"] }
+socket2 = "0.6"
 tokio-tungstenite = "0.24"
 futures-util = "0.3"
 serde = { version = "1", features = ["derive"] }

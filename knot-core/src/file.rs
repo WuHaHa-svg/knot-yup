@@ -1,7 +1,7 @@
 //! 文件共享数据面（P2P 直传）。
 //!
 //! 供种端：TCP 监听 + 首帧 HMAC token 认证 + 流式分块加密发送；同一时刻只服务 1 个下载者（Semaphore 排队）。
-//! 下载端：连接 → 发请求头 → 逐块解密写 partial → sha256 校验 → 原子改名。
+//! 下载端：连接 → 发请求头 → 逐块解密写 partial → 原子改名。
 //! 块格式：[u32 BE idx][u32 BE len][nonce(12) || AES-GCM 密文]，块大小 FILE_CHUNK_SIZE。
 
 use hex::ToHex;
@@ -12,11 +12,25 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, RwLock};
 use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
+use socket2::SockRef;
 use tokio::sync::{mpsc, watch, Semaphore};
 use tokio::task::JoinHandle;
 
 use crate::crypto::Cipher;
 use crate::protocol::{FILE_CHUNK_SIZE, TaskEvent};
+
+/// 调大 TCP 收发缓冲区：高带宽积链路（WiFi + 4MB 块）下系统默认 buffer 是吞吐上限。
+/// 用 socket2 的 SockRef 包装 tokio TcpStream（tokio 本身不暴露 buffer 设置）。
+fn tune_socket(stream: &TcpStream) {
+    let sock = SockRef::from(stream);
+    let size = 16 * 1024 * 1024;
+    if let Err(e) = sock.set_send_buffer_size(size) {
+        tracing::debug!(target: "file", "set_send_buffer_size 失败: {e}");
+    }
+    if let Err(e) = sock.set_recv_buffer_size(size) {
+        tracing::debug!(target: "file", "set_recv_buffer_size 失败: {e}");
+    }
+}
 
 /// HMAC-SHA256（用 sha2 手写，避免引入 hmac 依赖）。key = PIN 字节。
 fn hmac_sha256(key: &[u8], msg: &[u8]) -> [u8; 32] {
@@ -223,7 +237,8 @@ async fn serve_one(
     on_event: &TaskEventSink,
     cancelled: &Arc<RwLock<std::collections::HashSet<String>>>,
 ) -> Result<(), String> {
-    let _ = stream.set_nodelay(true); // 关 Nagle：小帧/大块都立即发出，不攒延迟
+    let _ = stream.set_nodelay(true); // 关 Nagle：块帧立即发出，不攒延迟
+    tune_socket(&stream);
     let req: FileRequest = read_frame(&mut stream).await.map_err(|e| format!("读请求头: {e}"))?;
     let task_id = req.task_id.clone();
     // 排队阶段：闸门被占时在这里等待（此时已知 task_id，可上报 Queued）
@@ -359,6 +374,7 @@ pub async fn fetch_file(
         .await
         .map_err(|e| format!("连接供种者失败: {e}"))?;
     let _ = stream.set_nodelay(true);
+    tune_socket(&stream);
     // token 与供种端校验一致：auth_token(pin, src_file_id, 下载者, 供种者)
     let token = auth_token(pin, src_file_id, my_id, seed_id);
     let req = FileRequest {
