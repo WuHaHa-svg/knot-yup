@@ -69,6 +69,15 @@ pub fn run() {
                 touchpad: tokio::sync::Mutex::new(None),
             });
 
+            // Wi-Fi Direct 供种端初始化：进群前同步建组，确保 direct_addr 在设备身份
+            // 创建时就是最终值——进群后不再更新设备信息。
+            // Mac/Linux 直接返回 Err（走 P2P 兜底），不阻塞。
+            tauri::async_runtime::block_on(async {
+                if let Err(e) = wifi_direct::ensure_group().await {
+                    tracing::debug!("[wifi_direct] 建组跳过（平台不支持/失败）: {e}");
+                }
+            });
+
             // 本机设备身份
             let device = DeviceInfo {
                 id: knot_core::protocol::device_id(),
