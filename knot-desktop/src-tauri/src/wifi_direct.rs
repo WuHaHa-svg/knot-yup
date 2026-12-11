@@ -57,7 +57,6 @@ pub fn disconnect() {
 
 #[cfg(target_os = "windows")]
 mod windows_impl {
-    use super::*;
     use std::sync::Mutex;
     use windows::Devices::Enumeration::DeviceInformation;
     use windows::Devices::WiFiDirect::{
