@@ -18,6 +18,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.coroutines.resume
 
 /**
@@ -43,8 +44,37 @@ class WifiDirectLink(private val appContext: Context) {
     val isAvailable: Boolean get() = manager != null && !disabled
 
     /**
+     * 挂起式准备：init + 异步取本机 P2P MAC（不阻塞线程，供进群 loading 调用）。
+     * 超时 500ms 走 WifiManager 兜底；失败返回空串（P2P 兜底）。
+     */
+    suspend fun prepare(): String {
+        if (disabled) return ""
+        val m = manager ?: return ""
+        init()
+        val ch = channel ?: return ""
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            val addr = withTimeoutOrNull(500L) {
+                suspendCancellableCoroutine<String> { cont ->
+                    try {
+                        m.requestDeviceInfo(ch) { dev -> cont.resume(dev?.deviceAddress ?: "") }
+                    } catch (e: Exception) {
+                        cont.resume("")
+                    }
+                }
+            }
+            if (!addr.isNullOrEmpty()) return addr
+        }
+        return runCatching {
+            val wm = appContext.getSystemService(android.content.Context.WIFI_SERVICE) as? WifiManager
+            @Suppress("DEPRECATION")
+            wm?.connectionInfo?.macAddress ?: ""
+        }.getOrDefault("")
+    }
+
+    /**
      * 同步拿本机 P2P device address（MAC）。init() 后调用。
-     * 用 CountDownLatch 把异步回调转同步（仅在 initFiles 调用一次，不阻塞 UI）。
+     * 用 CountDownLatch 把异步回调转同步——仅在建群/入群时调用（非启动路径），
+     * 超时压到 500ms 避免主线程明显卡顿；超时则走 WifiManager 兜底。
      */
     fun localAddress(): String {
         if (disabled) return ""
@@ -55,7 +85,7 @@ class WifiDirectLink(private val appContext: Context) {
             var addr = ""
             try {
                 m.requestDeviceInfo(ch) { dev -> addr = dev?.deviceAddress ?: ""; latch.countDown() }
-                latch.await(2, java.util.concurrent.TimeUnit.SECONDS)
+                latch.await(500, java.util.concurrent.TimeUnit.MILLISECONDS)
             } catch (_: Exception) {}
             if (addr.isNotEmpty()) return addr
         }

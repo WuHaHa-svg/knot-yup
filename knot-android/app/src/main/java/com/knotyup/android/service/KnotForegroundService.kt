@@ -77,6 +77,9 @@ class KnotForegroundService : Service() {
             .setContentText(text)
             .setContentIntent(pi)
             .setOngoing(true)
+            // 常驻通知每 10s 刷新内容（在线人数/时间）：只在首次显示时提醒一次，
+            // 后续同 ID 更新不重复触发声音/振动/弹窗（否则用户开着声音会被每 10s 响一次）。
+            .setOnlyAlertOnce(true)
             .setCategory(Notification.CATEGORY_SERVICE)
             .setPriority(Notification.PRIORITY_DEFAULT)
             .build()

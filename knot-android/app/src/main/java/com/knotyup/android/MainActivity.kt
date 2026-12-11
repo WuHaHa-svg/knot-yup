@@ -93,43 +93,54 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         // 全屏（沉浸式）：onCreate 尽早配置，避免启动瞬间状态栏闪现
         com.knotyup.android.ui.FullScreen.applyFullScreen(window)
-        // 群地址解析需要系统 ConnectivityManager 兜底（见 Discovery.localIpAddress(context)）
+        // 注入 appContext 后立刻在进程级后台协程启动数据初始化（非阻塞）——
+        // 与开屏动画并行，不占主线程；比 LaunchedEffect 更早开始。
         AppState.appContext = applicationContext
-        AppState.initFiles(applicationContext)
-        // 触摸板设置：组合期间即读取（remember），必须在 setContent 前同步初始化，
-        // 否则冷启动时 prefs 为 null，读到默认值而非持久化值。
-        com.knotyup.android.data.TouchpadSettings.init(applicationContext)
-        // 进程级运行时（事件处理/成员会话/剪贴板监听）：幂等，Activity 重建不影响消息链路
-        AppState.startRuntime()
+        AppState.initAsync(applicationContext)
         val sharedText = intent?.takeIf { it.action == android.content.Intent.ACTION_SEND }
             ?.getStringExtra(android.content.Intent.EXTRA_TEXT)
 
         setContent {
             val context = LocalContext.current
-            // 窗口宽度分级：Compact 手机竖屏；Medium/Expanded（平板/横屏）首页双栏对齐桌面端
-            val windowSizeClass = androidx.compose.material3.windowsizeclass.calculateWindowSizeClass(this)
-            val wide = windowSizeClass.widthSizeClass !=
-                androidx.compose.material3.windowsizeclass.WindowWidthSizeClass.Compact
-            var themeId by remember { mutableStateOf(AppState.loadTheme(context) ?: "indigo") }
-            var lang by remember {
-                mutableStateOf(AppState.loadLang(context) ?: run {
-                    val locale = resources.configuration.locales[0]
-                    when {
-                        locale.language != "zh" -> "en"
-                        locale.country in listOf("TW", "HK", "MO") -> "zh-Hant"
-                        else -> "zh-Hans"
-                    }
-                })
+            // 开屏阶段：第一帧只渲染 SplashScreen（零依赖，不加载主题/语言/窗口分级/状态收集），
+            // 应用一打开立即播放动画。动画结束后才进入完整 App，此时才做那些读取。
+            var showSplash by androidx.compose.runtime.saveable.rememberSaveable {
+                mutableStateOf(true)
             }
-            val t = { key: String -> Strings.t(lang, key) }
+            if (showSplash) {
+                com.knotyup.android.ui.screens.SplashScreen { showSplash = false }
+                return@setContent
+            }
+            MainContent(context, sharedText)
+        }
+    }
+}
 
-            KnotYupTheme(themeId) {
-                Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-                    App(t, lang = lang, wide = wide, themeId = themeId,
-                        onTheme = { themeId = it; AppState.saveTheme(context, it) },
-                        onLang = { lang = it; AppState.saveLang(context, it) }, sharedText)
-                }
+/** 开屏动画结束后的完整界面：主题 / 语言 / 窗口分级 / 状态收集都在这里开始。 */
+@OptIn(androidx.compose.material3.windowsizeclass.ExperimentalMaterial3WindowSizeClassApi::class)
+@Composable
+private fun MainContent(context: android.content.Context, sharedText: String?) {
+    val windowSizeClass = androidx.compose.material3.windowsizeclass.calculateWindowSizeClass(LocalContext.current as android.app.Activity)
+    val wide = windowSizeClass.widthSizeClass !=
+        androidx.compose.material3.windowsizeclass.WindowWidthSizeClass.Compact
+    var themeId by remember { mutableStateOf(AppState.loadTheme(context) ?: "indigo") }
+    var lang by remember {
+        mutableStateOf(AppState.loadLang(context) ?: run {
+            val locale = (context as android.app.Activity).resources.configuration.locales[0]
+            when {
+                locale.language != "zh" -> "en"
+                locale.country in listOf("TW", "HK", "MO") -> "zh-Hant"
+                else -> "zh-Hans"
             }
+        })
+    }
+    val t = { key: String -> Strings.t(lang, key) }
+
+    KnotYupTheme(themeId) {
+        Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+            App(t, lang = lang, wide = wide, themeId = themeId,
+                onTheme = { themeId = it; AppState.saveTheme(context, it) },
+                onLang = { lang = it; AppState.saveLang(context, it) }, sharedText)
         }
     }
 }
@@ -160,8 +171,8 @@ private fun App(
     var pendingKick by remember { mutableStateOf<Pair<String, String>?>(null) }
     var pinDialogFor by remember { mutableStateOf<GroupAd?>(null) }
     var showQr by remember { mutableStateOf(false) }
-    // rememberSaveable：横竖屏旋转（Activity 重建）不重播开屏动画
-    var showSplash by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(true) }
+    // 开屏动画已在 setContent 顶层播放完毕，此处恒 false，直接进引导页/主界面。
+    val showSplash = false
     // 首次启动引导：完成/开始使用后置位，永不再现（旋转不重播，saveable）
     var showOnboarding by androidx.compose.runtime.saveable.rememberSaveable {
         mutableStateOf(!AppState.isOnboarded(context))
@@ -170,7 +181,6 @@ private fun App(
     // 启动页 → （首次：引导页）→ 主界面（Crossfade 优雅过渡）
     Crossfade(targetState = showSplash, animationSpec = tween(500)) { splash ->
         if (splash) {
-            SplashScreen { showSplash = false }
             return@Crossfade
         }
         if (showOnboarding) {
@@ -288,8 +298,15 @@ private fun App(
                             }
                             val port = AppState.reservePort()
                             val pin2 = java.security.SecureRandom().nextInt(900_000) + 100_000
-                            AppState.becomeOwner(pin2.toString(), port)
-                            AppState.toast(t("group_created").replace("{pin}", pin2.toString()), 1)
+                            // 建群 loading：direct 能力准备在此协程内完成（不阻塞开屏/主线程），
+                            // 就绪后才提交 device 数据建群。
+                            AppState.setJoining(true)
+                            scope.launch {
+                                delay(500)
+                                AppState.becomeOwner(pin2.toString(), port)
+                                AppState.setJoining(false)
+                                AppState.toast(t("group_created").replace("{pin}", pin2.toString()), 1)
+                            }
                         },
                         onJoin = {
                             if (addr.isBlank() || pin.isBlank()) {

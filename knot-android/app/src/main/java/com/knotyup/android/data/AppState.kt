@@ -250,28 +250,48 @@ object AppState {
         standby = s
     }
 
-    /** 初始化文件共享（appContext 注入后调用，幂等） */
+    /**
+     * 进程级数据初始化（onCreate 注入 appContext 后立即调用，非阻塞）。
+     * 在 IO 后台协程完成文件索引 / 触摸板偏好 / 进程级运行时初始化，
+     * 与开屏动画并行，不占主线程；幂等，重复调用安全。
+     */
+    fun initAsync(ctx: Context) {
+        scope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            initFiles(ctx)
+            TouchpadSettings.init(ctx)
+            startRuntime()
+        }
+    }
+
+    /** 初始化文件共享（appContext 注入后调用，幂等）。
+     *  只初始化本地文件索引——Wi-Fi Direct 属于传输能力，不在应用启动时初始化，
+     *  推迟到建群/入群（ensureDirectAddr）时按需准备，避免阻塞开屏动画。 */
     fun initFiles(ctx: Context) {
         if (_fileIndex == null) _fileIndex = FileIndex(ctx)
-        // Wi-Fi Direct 能力检测：支持则取本机 P2P device address（MAC）上报。
-        // 空字符串 = 不支持；非空 = 支持且地址可用。心跳会刷新以对抗 MAC 随机化。
+    }
+
+    /**
+     * 按需准备 Wi-Fi Direct（建群/入群时调用，不在启动时）。
+     * 能力检测 + init + 取本机 P2P MAC；失败一律空字符串走 P2P 兜底。
+     * 只上报能力（MAC），不预建组——组在传输时由下载端 connect 触发。
+     */
+    private suspend fun ensureDirectAddr(): String {
+        val ctx = appContext ?: return ""
         val supportsDirect = runCatching {
             ctx.packageManager.hasSystemFeature(android.content.pm.PackageManager.FEATURE_WIFI_DIRECT)
         }.getOrDefault(false)
-        if (supportsDirect) wifiDirect.init()
-        // 只上报能力（本机 P2P MAC），不预建组。
-        // Wi-Fi Direct 组在传输时由下载端 connect 触发、双方自动协商 GO——
-        // 两端都预建组会导致 p2p0 接口冲突（GO vs GO），连接失败。
-        device = device.copy(directAddr = wifiDirect.localAddress())
+        if (!supportsDirect) return ""
+        return wifiDirect.prepare()
     }
 
     /** 带预留地址的设备信息（入群用），含 P2P 供种地址与本机 fileList */
-    fun deviceWithStandbyAddr(): DeviceInfo {
+    suspend fun deviceWithStandbyAddr(): DeviceInfo {
         val port = standby?.localPort
         val ip = Discovery.localIpAddress(appContext)
         val fileAddr = p2pFile.startServer().let { p -> ip?.let { "$it:$p" } }
         // 入群携带本机文件列表（成员表即文件列表真相源）
-        device = device.copy(fileList = fileIndex.sharedFiles())
+        // direct 能力按需准备（入群时而非启动时），随设备信息上报
+        device = device.copy(fileList = fileIndex.sharedFiles(), directAddr = ensureDirectAddr())
         return device.copy(
             addr = if (port != null && ip != null) "$ip:$port" else null,
             fileAddr = fileAddr,
@@ -782,7 +802,7 @@ object AppState {
     }
 
     /** 开启群主服务端（创建群或承接群主）。返回 (地址, 实际端口)。 */
-    fun becomeOwner(pin: String, port: Int): Pair<String, Int> {
+    suspend fun becomeOwner(pin: String, port: Int): Pair<String, Int> {
         // 成员会话终止（承接群主时不再需要客户端连接）
         memberJob?.cancel()
         memberJob = null
@@ -796,7 +816,8 @@ object AppState {
         val ipAddr = Discovery.localIpAddress(appContext)
         val fileAddr = ipAddr?.let { "$it:$filePort" }
         // 群主本地文件列表写入 device.fileList（成员表即文件列表真相源）
-        device = device.copy(fileList = fileIndex.sharedFiles())
+        // direct 能力按需准备（建群时而非启动时）
+        device = device.copy(fileList = fileIndex.sharedFiles(), directAddr = ensureDirectAddr())
         _groupFiles.value = mapOf(device.id to device.fileList)
         val owner = device.copy(addr = null, fileAddr = fileAddr)
         val s = KnotGroupServer(port, pin, owner, ::emit)
@@ -867,7 +888,7 @@ object AppState {
     }
 
     /** 被转让者：standby 端口起服务 → 通过原 ws 回 ready。失败不回（群主 5s 超时即转让失败）。 */
-    private fun handleTransferOffer(pin: String) {
+    private suspend fun handleTransferOffer(pin: String) {
         val ctx = appContext ?: return
         // 先取端口再关预留 socket（关后 localPort 即失效）
         val port = standby?.let { l ->
@@ -876,7 +897,8 @@ object AppState {
             p
         } ?: reservePort()
         standby = null
-        device = device.copy(fileList = fileIndex.sharedFiles())
+        // 承接群主：direct 能力按需准备（非启动时）
+        device = device.copy(fileList = fileIndex.sharedFiles(), directAddr = ensureDirectAddr())
         val dev = device.copy(role = "owner")
         val s = KnotGroupServer(port, pin, dev, ::emit)
         s.start()
