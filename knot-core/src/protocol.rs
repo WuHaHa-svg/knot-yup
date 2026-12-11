@@ -41,7 +41,7 @@ pub fn dissolve_exit_delay() -> Duration {
 pub struct DeviceInfo {
     pub id: String,
     pub name: String,
-    pub platform: String, // windows / macos / android
+    pub platform: String, // windows / macos / android / linux/<distro>（ubuntu/debian/arch/fedora/...）
     /// 本机 standby 服务地址（ip:port）。成员入组时携带预留端口；群主/未预留为 None。
     #[serde(default)]
     pub addr: Option<String>,

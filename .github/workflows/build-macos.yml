@@ -1,0 +1,28 @@
+name: Build macOS
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: knot-desktop/src-tauri
+      - name: Build macOS dmg (aarch64)
+        working-directory: knot-desktop/src-tauri
+        run: |
+          rustup target add aarch64-apple-darwin
+          cargo install tauri-cli --version "^2" --locked
+          cargo tauri build --target aarch64-apple-darwin
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: macos
+          path: knot-desktop/src-tauri/target/aarch64-apple-darwin/release/bundle/dmg/*.dmg

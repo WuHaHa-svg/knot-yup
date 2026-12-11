@@ -114,12 +114,7 @@ internal fun DevicesTab(
                 // 平台头像：macOS / Windows / Android 各自的图标与配色
                 // 深色模式：浅色 chip 底降为低透明度；mac 图标近黑，深色下 tint 提亮
                 val dark = androidx.compose.foundation.isSystemInDarkTheme()
-                val (iconRes, rawBg) = when (m.platform) {
-                    "macos" -> R.drawable.ic_os_mac to Color(0xFFECECF1)
-                    "windows" -> R.drawable.ic_os_win to Color(0xFFECECF1)
-                    "android" -> R.drawable.ic_os_android to Color(0xFFECECF1)
-                    else -> R.drawable.ic_devices to MaterialTheme.colorScheme.surfaceVariant
-                }
+                val (iconRes, rawBg) = osIcon(m.platform)
                 val bg = if (dark) rawBg.copy(alpha = 0.22f) else rawBg
                 Row(
                     Modifier.fillMaxWidth().padding(vertical = 4.dp)
@@ -323,10 +318,7 @@ internal fun TouchpadTab(t: (String) -> String, members: List<DeviceInfo>) {
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             desktops.forEach { m ->
-                val (iconRes, rawBg) = when (m.platform) {
-                    "macos" -> R.drawable.ic_os_mac to Color(0xFFECECF1)
-                    else -> R.drawable.ic_os_win to Color(0xFFECECF1)
-                }
+                val (iconRes, rawBg) = osIcon(m.platform)
                 val bg = if (dark) rawBg.copy(alpha = 0.22f) else rawBg
                 Row(
                     Modifier.fillMaxWidth().padding(vertical = 4.dp)
@@ -1013,5 +1005,24 @@ private fun KeyboardColorDialog(t: (String) -> String, color: String, onColor: (
                 }
             }
         }
+    }
+}
+
+/** 平台 → 图标 + 底色（Linux 按发行版细分；返回 Pair<图标, 底色>）。 */
+@Composable
+private fun osIcon(platform: String): Pair<Int, androidx.compose.ui.graphics.Color> {
+    val light = androidx.compose.ui.graphics.Color(0xFFECECF1)
+    return when {
+        platform == "macos" -> R.drawable.ic_os_mac to light
+        platform == "windows" -> R.drawable.ic_os_win to light
+        platform == "android" -> R.drawable.ic_os_android to light
+        platform.startsWith("linux/") -> when (platform.removePrefix("linux/")) {
+            "ubuntu" -> R.drawable.ic_os_ubuntu
+            "debian" -> R.drawable.ic_os_debian
+            "arch" -> R.drawable.ic_os_arch
+            "fedora" -> R.drawable.ic_os_fedora
+            else -> R.drawable.ic_os_linux
+        } to light
+        else -> R.drawable.ic_devices to androidx.compose.material3.MaterialTheme.colorScheme.surfaceVariant
     }
 }

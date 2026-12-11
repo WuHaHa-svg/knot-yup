@@ -68,7 +68,16 @@ const PLATFORM_META = {
   windows: { icon: 'i-os-win', cls: 'win', label: 'Windows' },
   android: { icon: 'i-os-android', cls: 'droid', label: 'Android' },
   linux: { icon: 'i-devices', cls: 'linux', label: 'Linux' },
+  'linux/ubuntu': { icon: 'i-os-ubuntu', cls: 'mac', label: 'Ubuntu' },
+  'linux/debian': { icon: 'i-os-debian', cls: 'mac', label: 'Debian' },
+  'linux/arch': { icon: 'i-os-arch', cls: 'mac', label: 'Arch Linux' },
+  'linux/fedora': { icon: 'i-os-fedora', cls: 'mac', label: 'Fedora' },
 };
+
+/** platform 字符串 → 显示元数据（linux/<distro> 支持，未知发行版回退 linux 通用）。 */
+function platformMeta(platform) {
+  return PLATFORM_META[platform] || (platform && platform.startsWith('linux/') ? PLATFORM_META.linux : PLATFORM_META[platform] || PLATFORM_META.linux);
+}
 
 // ── 确认弹窗（Promise 化） ────────────────
 

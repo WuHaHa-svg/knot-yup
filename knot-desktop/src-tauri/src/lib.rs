@@ -17,6 +17,7 @@ mod clipboard;
 mod commands;
 mod files;
 mod injector;
+mod platform;
 mod state;
 mod touchpad;
 mod wifi_direct;
@@ -81,8 +82,13 @@ pub fn run() {
             // 本机设备身份
             let device = DeviceInfo {
                 id: knot_core::protocol::device_id(),
-                name: format!("{} 的 {}", whoami::devicename(), match std::env::consts::OS { "macos" => "Mac", "windows" => "PC", other => other }),
-                platform: std::env::consts::OS.to_string(),
+                name: format!("{} 的 {}", whoami::devicename(), match platform::platform_id().as_str() {
+                    "macos" => "Mac".to_string(),
+                    "windows" => "PC".to_string(),
+                    p if p.starts_with("linux/") => p.trim_start_matches("linux/").to_string(),
+                    other => other.to_string(),
+                }),
+                platform: platform::platform_id(),
                 addr: None,
                 file_addr: None,
                 touchpad_addr: None,

@@ -90,7 +90,7 @@ function renderMembers() {
   const isOwner = s.role === 'owner';
   s.members.forEach((m, i) => {
     const isSelf = state.device && m.id === state.device.id;
-    const meta = PLATFORM_META[m.platform] || PLATFORM_META.linux;
+    const meta = platformMeta(m.platform);
     const li = document.createElement('li');
     li.className = 'member-item';
     li.style.setProperty('--i', i);
